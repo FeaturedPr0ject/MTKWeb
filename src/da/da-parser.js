@@ -47,15 +47,15 @@ export function parseDaFile(buffer, name = "DA") {
       hwSubCode: u16(view, offset + 4),
       hwVersion: u16(view, offset + 6),
       swVersion: oldFormat ? 0 : u16(view, offset + 8),
-      pageSize: oldFormat ? 512 : u16(view, offset + 12),
-      entryRegionIndex: oldFormat ? 1 : u16(view, offset + 16),
-      regionCount: oldFormat ? u16(view, offset + 18) : u16(view, offset + 18),
+      pageSize: u16(view, offset + (oldFormat ? 10 : 12)),
+      entryRegionIndex: u16(view, offset + (oldFormat ? 14 : 16)),
+      regionCount: u16(view, offset + (oldFormat ? 16 : 18)),
       regions: []
     };
 
     if (entry.regionCount > MAX_REGIONS) throw new Error("Unreasonable DA region count.");
     for (let regionIndex = 0; regionIndex < entry.regionCount; regionIndex++) {
-      const regionOffset = offset + 20 + regionIndex * 20;
+      const regionOffset = offset + (oldFormat ? 18 : 20) + regionIndex * 20;
       if (regionOffset + 20 > offset + stride || regionOffset + 20 > view.byteLength) {
         throw new Error("DA region table is truncated.");
       }

@@ -64,6 +64,7 @@ async function inspectDaHeader(name) {
 export async function findCompatibleDa(chip, onProgress = () => {}) {
   if (!chip || !Number.isInteger(chip.hwCode)) throw new Error("Chip identifiers are missing.");
   const effectiveHwVersion = chip.reportedHwVersion ?? chip.hwVersion;
+  const daHwCode = Number.isInteger(chip.dacode) ? chip.dacode : chip.hwCode;
   const failures = [];
   let completed = 0;
   onProgress("Checking DA headers (up to 64 KB per file)…");
@@ -84,7 +85,7 @@ export async function findCompatibleDa(chip, onProgress = () => {}) {
   const candidates = [];
   for (const loader of parsed) {
     for (const entry of loader.metadata.entries) {
-      if (entry.hwCode !== chip.hwCode) continue;
+      if (entry.hwCode !== daHwCode) continue;
       if (entry.hwSubCode !== chip.hwSubCode && entry.hwSubCode !== 0 && chip.hwSubCode !== 0) continue;
       if (entry.hwVersion > effectiveHwVersion && effectiveHwVersion !== 0) continue;
       if (entry.swVersion > chip.swVersion && chip.swVersion !== 0) continue;
@@ -98,7 +99,7 @@ export async function findCompatibleDa(chip, onProgress = () => {}) {
   );
   if (!candidates.length) {
     const detail = failures.length ? " File errors: " + failures.join(" | ") : "";
-    throw new Error("No exact compatible DA entry found for HW " + hex(chip.hwCode) +
+    throw new Error("No exact compatible DA entry found for DA Code " + hex(daHwCode) + " (HW " + hex(chip.hwCode) + "),
       ", SubCode " + hex(chip.hwSubCode) + ", HWVer " + hex(effectiveHwVersion) +
       ", SWVer " + hex(chip.swVersion) + "." + detail);
   }

@@ -1,3 +1,5 @@
+import { MtkUsbTransport } from "./mtk/usb-transport.js";
+
 export const MTK_VENDOR_ID = 0x0e8d;
 
 export const MTK_PRODUCT_IDS = {
@@ -74,28 +76,44 @@ export async function closeDevice(device) {
 }
 
 
-export async function runBromHandshake(device, retries = 3) {
-  if (!device || device.vendorId !== MTK_VENDOR_ID || device.productId !== 0x0003) {
-    throw new Error("A MediaTek BROM device (VID 0x0E8D, PID 0x0003) is required.");
+export async function runBromHandshake(device, retries = 5) {
+  if (!device || device.vendorId !== MTK_VENDOR_ID || !MTK_PRODUCT_IDS[device.productId]) {
+    throw new Error("A recognized MediaTek BROM or Preloader USB device is required.");
   }
   if (!device.opened) await device.open();
-  if (!device.configuration) await device.selectConfiguration(device.configurations[0].configurationValue);
+  if (!device.configuration) {
+    const configuration = device.configurations[0];
+    if (!configuration) throw new Error("The MediaTek device has no USB configuration.");
+    await device.selectConfiguration(configuration.configurationValue);
+  }
 
   const candidates = [];
   for (const iface of device.configuration.interfaces) {
     for (const alternate of iface.alternates) {
       const input = alternate.endpoints.find(endpoint => endpoint.direction === "in" && endpoint.type === "bulk");
       const output = alternate.endpoints.find(endpoint => endpoint.direction === "out" && endpoint.type === "bulk");
-      if (input && output) candidates.push({ interfaceNumber: iface.interfaceNumber, alternateSetting: alternate.alternateSetting, input, output });
+      if (input && output) {
+        candidates.push({
+          interfaceNumber: iface.interfaceNumber,
+          alternateSetting: alternate.alternateSetting,
+          input,
+          output
+        });
+      }
     }
   }
-  if (!candidates.length) throw new Error("No bulk IN/OUT endpoint pair was found on the BROM interface.");
+  if (!candidates.length) throw new Error("No bulk IN/OUT endpoint pair was found.");
 
-  let lastError;
+  const bromPids = new Set([0x0003, 0xf200, 0xd1e9, 0xd1e2, 0xd1ec, 0xd1dd]);
+  let lastError = null;
   for (const pair of candidates) {
+    let claimed = false;
     try {
       await device.claimInterface(pair.interfaceNumber);
-      if (pair.alternateSetting) await device.selectAlternateInterface(pair.interfaceNumber, pair.alternateSetting);
+      claimed = true;
+      if (pair.alternateSetting) {
+        await device.selectAlternateInterface(pair.interfaceNumber, pair.alternateSetting);
+      }
       try {
         const baud = 921600;
         const lineCoding = new Uint8Array([
@@ -117,114 +135,45 @@ export async function runBromHandshake(device, retries = 3) {
           index: pair.interfaceNumber
         });
       } catch {}
+
+      const transport = new MtkUsbTransport(device, pair);
       for (let attempt = 0; attempt < retries; attempt++) {
-        let success = true;
-        for (const byte of [0xa0, 0x0a, 0x50, 0x05]) {
-          const sent = await device.transferOut(pair.output.endpointNumber, new Uint8Array([byte]));
-          if (sent.status !== "ok" || sent.bytesWritten !== 1) {
-            throw new Error("BROM handshake write failed.");
+        try {
+          if (!bromPids.has(device.productId)) {
+            await transport.write(new Uint8Array([0xa0]));
           }
-          const received = await device.transferIn(pair.input.endpointNumber, 1);
-          if (received.status !== "ok" || !received.data || received.data.byteLength !== 1 ||
-              received.data.getUint8(0) !== ((~byte) & 0xff)) {
-            success = false;
-            break;
-          }
-        }
-        if (success) {
-          const sendCommand = async (command, responseLength) => {
-            const sent = await device.transferOut(pair.output.endpointNumber, new Uint8Array([command]));
-            if (sent.status !== "ok" || sent.bytesWritten !== 1) throw new Error("BROM command write failed.");
-            const echo = await device.transferIn(pair.input.endpointNumber, 1);
-            if (echo.status !== "ok" || !echo.data || echo.data.byteLength !== 1 ||
-                echo.data.getUint8(0) !== command) throw new Error("BROM command echo mismatch: 0x" + command.toString(16));
-            if (!responseLength) return new Uint8Array();
-            const response = await device.transferIn(pair.input.endpointNumber, responseLength);
-            if (response.status !== "ok" || !response.data || response.data.byteLength !== responseLength) {
-              throw new Error("Incomplete BROM response for command 0x" + command.toString(16));
+          const sync = new Uint8Array([0xa0, 0x0a, 0x50, 0x05]);
+          for (const byte of sync) {
+            await transport.write(new Uint8Array([byte]));
+            const echo = await transport.readExact(1);
+            if (echo[0] !== ((~byte) & 0xff)) {
+              throw new Error("Handshake echo mismatch: received 0x" + echo[0].toString(16));
             }
-            return new Uint8Array(response.data.buffer, response.data.byteOffset, response.data.byteLength);
-          };
-          const hw = await sendCommand(0xfd, 4);
-          const hwValue = new DataView(hw.buffer, hw.byteOffset, hw.byteLength).getUint32(0, false);
-          const versions = await sendCommand(0xfc, 8);
-          const versionView = new DataView(versions.buffer, versions.byteOffset, versions.byteLength);
-          const chip = {
-            hwCode: (hwValue >>> 16) & 0xffff,
-            hwVersion: hwValue & 0xffff,
-            hwSubCode: versionView.getUint16(0, false),
-            reportedHwVersion: versionView.getUint16(2, false),
-            swVersion: versionView.getUint16(4, false),
-            versionReserved: versionView.getUint16(6, false)
-          };
-
-          const readRawCommand = async (command, length) => {
-            const sent = await device.transferOut(pair.output.endpointNumber, new Uint8Array([command]));
-            if (sent.status !== "ok" || sent.bytesWritten !== 1) {
-              throw new Error("BROM command write failed: 0x" + command.toString(16));
-            }
-            const response = await device.transferIn(pair.input.endpointNumber, length);
-            if (response.status !== "ok" || !response.data || response.data.byteLength !== length) {
-              throw new Error("Incomplete BROM response for command 0x" + command.toString(16));
-            }
-            return new Uint8Array(response.data.buffer, response.data.byteOffset, response.data.byteLength);
-          };
-
-          let targetConfig = null;
-          try {
-            const targetBytes = await sendCommand(0xd8, 6);
-            const targetView = new DataView(targetBytes.buffer, targetBytes.byteOffset, targetBytes.byteLength);
-            const flags = targetView.getUint32(0, false);
-            const status = targetView.getUint16(4, false);
-            if (status > 0xff) throw new Error("GET_TARGET_CONFIG status 0x" + status.toString(16));
-            targetConfig = {
-              raw: flags,
-              sbc: Boolean(flags & 0x01),
-              sla: Boolean(flags & 0x02),
-              daa: Boolean(flags & 0x04),
-              swjtag: Boolean(flags & 0x08),
-              epp: Boolean(flags & 0x10),
-              cert: Boolean(flags & 0x20),
-              memread: Boolean(flags & 0x40),
-              memwrite: Boolean(flags & 0x80),
-              cmdC8: Boolean(flags & 0x100)
-            };
-          } catch (error) {
-            targetConfig = { error: error.message };
           }
-
-          let bootloaderVersion = null;
-          let bromVersion = null;
-          try {
-            const bl = await readRawCommand(0xfe, 1);
-            bootloaderVersion = bl[0];
-          } catch (error) {
-            targetConfig = { ...(targetConfig || {}), bootloaderVersionError: error.message };
-          }
-          try {
-            const brom = await readRawCommand(0xff, 1);
-            bromVersion = brom[0];
-          } catch (error) {
-            targetConfig = { ...(targetConfig || {}), bromVersionError: error.message };
-          }
-
-          chip.targetConfig = targetConfig;
-          chip.bootloaderVersion = bootloaderVersion;
-          chip.bromVersion = bromVersion;
-
           return {
             success: true,
             interfaceNumber: pair.interfaceNumber,
             endpointIn: pair.input.endpointNumber,
             endpointOut: pair.output.endpointNumber,
-            protocol: "MediaTek BROM sync",
-            chip
+            protocol: "MediaTek BROM/Preloader sync",
+            deviceMode: MTK_PRODUCT_IDS[device.productId],
+            transport
           };
+        } catch (error) {
+          lastError = error;
+          try {
+            await transport.readExact(0);
+          } catch {}
         }
       }
     } catch (error) {
       lastError = error;
     }
+    if (claimed) {
+      try {
+        await device.releaseInterface(pair.interfaceNumber);
+      } catch {}
+    }
   }
-  throw new Error(lastError ? "BROM handshake failed: " + lastError.message : "BROM handshake did not return the expected byte echoes.");
+  throw new Error(lastError ? "MediaTek handshake failed: " + lastError.message : "MediaTek handshake failed.");
 }

@@ -298,23 +298,31 @@ export class MtkPreloader {
     const skipWatchdog = options.skipWatchdog ?? this.options.skipWatchdog ?? false;
     const readSocId = options.readSocId ?? this.options.readSocId ?? false;
     this.progress("Reading MediaTek hardware code…");
-    await this.transport.echo(new Uint8Array([CMD.GET_HW_CODE]));
-    let hwCodeWord;
-    try {
-      hwCodeWord = await this.transport.readU32();
-    } catch (error) {
-      throw new Error("GET_HW_CODE failed: " + error.message);
+    let hwCodeWord = null;
+    let hardwareReadError = null;
+    for (let attempt = 0; attempt < 2 && hwCodeWord === null; attempt++) {
+      try {
+        await this.transport.echo(new Uint8Array([CMD.GET_HW_CODE]));
+        hwCodeWord = await this.transport.readU32();
+      } catch (error) {
+        hardwareReadError = error;
+      }
     }
 
-    let hwCode = (hwCodeWord >>> 16) & 0xffff;
-    let hwVersion = hwCodeWord & 0xffff;
+    let hwCode = hwCodeWord === null ? 0 : (hwCodeWord >>> 16) & 0xffff;
+    let hwVersion = hwCodeWord === null ? 0 : hwCodeWord & 0xffff;
     let isIot = false;
 
     if (!hwCode || hwCode === 0xffff) {
       this.progress("Trying alternate IoT chip identification…");
-      hwVersion = await this.readA2(0x80000000);
-      hwCode = await this.readA2(0x80000008);
-      isIot = true;
+      try {
+        hwVersion = await this.readA2(0x80000000);
+        hwCode = await this.readA2(0x80000008);
+        isIot = true;
+      } catch (error) {
+        throw new Error("GET_HW_CODE and IoT register identification failed: " +
+          (hardwareReadError?.message || error.message));
+      }
     }
 
     const chip = getChipConfig(hwCode);
@@ -383,11 +391,25 @@ export class MtkPreloader {
         certificateRequired: Boolean(targetConfig.cert),
         memoryReadAuth: Boolean(targetConfig.memread),
         memoryWriteAuth: Boolean(targetConfig.memwrite),
+        daaAuthenticated: false,
+        certificateAccepted: false,
         requiresAuth: Boolean(targetConfig.sla || targetConfig.daa || targetConfig.sbc)
       },
       initialized: true
     };
     this.initialized = true;
+
+    if (this.info.isBrom && this.info.security.daa && options.authData) {
+      this.progress("Sending user-provided DA authorization data…");
+      await this.sendAuth(options.authData);
+      this.info.security.daaAuthenticated = true;
+    }
+    if (this.info.isBrom && this.info.security.certificateRequired && options.certData) {
+      this.progress("Sending user-provided root certificate…");
+      await this.sendRootCert(options.certData);
+      this.info.security.certificateAccepted = true;
+    }
+
     this.progress("Preloader initialization completed.");
     return this.info;
   }
@@ -423,11 +445,12 @@ export class MtkPreloader {
   }
 
   async uploadData(data, expectedChecksum) {
+    const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
     let offset = 0;
     const chunkSize = Math.max(1, this.transport.maxPacketSize);
-    while (offset < data.length) {
-      const end = Math.min(offset + chunkSize, data.length);
-      await this.transport.write(data.subarray(offset, end));
+    while (offset < bytes.length) {
+      const end = Math.min(offset + chunkSize, bytes.length);
+      await this.transport.write(bytes.subarray(offset, end));
       offset = end;
       if (offset % 0x2000 === 0) await this.transport.write(new Uint8Array());
     }
@@ -440,17 +463,53 @@ export class MtkPreloader {
     const checksum = view.getUint16(0, false);
     const status = view.getUint16(2, false);
     if (checksum !== 0 && checksum !== expectedChecksum) {
-      throw new Error("DA upload checksum mismatch: device=0x" + checksum.toString(16) +
+      throw new Error("Upload checksum mismatch: device=0x" + checksum.toString(16) +
         ", host=0x" + expectedChecksum.toString(16));
     }
-    if (status > 0xff) throw new Error("DA upload failed with status 0x" + status.toString(16));
-    return { checksum, status, bytesSent: data.length };
+    if (status > 0xff) throw new Error("Upload failed with status 0x" + status.toString(16));
+    return { checksum, status, bytesSent: bytes.length };
+  }
+
+  prepareUploadBuffer(data) {
+    const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+    if (!bytes.byteLength || bytes.byteLength > 0x1000000) {
+      throw new Error("Authentication material must be between 1 byte and 16 MiB.");
+    }
+    let output = bytes.slice();
+    if (output.byteLength & 1) {
+      output = concatBytes(output, new Uint8Array([0]));
+    }
+    return { data: output, checksum: checksum16Xor(output) };
+  }
+
+  async sendAuth(authData) {
+    const prepared = this.prepareUploadBuffer(authData);
+    await this.transport.echo(new Uint8Array([0xe2]));
+    await this.transport.write(u32be(prepared.data.byteLength));
+    const reportedLength = await this.transport.readU32();
+    if (reportedLength !== prepared.data.byteLength) {
+      throw new Error("SEND_AUTH length mismatch: device reported " + reportedLength +
+        ", expected " + prepared.data.byteLength + ".");
+    }
+    const status = await this.transport.readU16();
+    if (status > 0xff) throw new Error("SEND_AUTH rejected with status 0x" + status.toString(16));
+    return this.uploadData(prepared.data, prepared.checksum);
+  }
+
+  async sendRootCert(certData) {
+    const prepared = this.prepareUploadBuffer(certData);
+    await this.transport.echo(new Uint8Array([0xe0]));
+    await this.transport.echo(u32be(prepared.data.byteLength));
+    const status = await this.transport.readU16();
+    if (status > 0xff) throw new Error("SEND_CERT rejected with status 0x" + status.toString(16));
+    return this.uploadData(prepared.data, prepared.checksum);
   }
 
   async sendDa(address, size, signatureLength, data) {
     if (!this.initialized) throw new Error("Preloader must be initialized before sending a DA.");
-    if (this.info.security.sla || this.info.security.daa) {
-      throw new Error("This device reports SLA/DAA protection. Provide the required authorized authentication material before DA transfer.");
+    if (this.info.security.sla ||
+        (this.info.security.daa && !this.info.security.daaAuthenticated)) {
+      throw new Error("This device reports SLA/DAA protection. Provide valid authorized authentication material before DA transfer.");
     }
     if (!Number.isInteger(address) || address < 0 || address > 0xffffffff) throw new Error("Invalid DA load address.");
     if (!Number.isInteger(size) || size <= 0) throw new Error("Invalid DA image size.");

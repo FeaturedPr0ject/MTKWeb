@@ -45,6 +45,7 @@ export async function findCompatibleDa(chip) {
   const available = files.filter(file => file.available);
   if (!available.length) throw new Error("No bundled DA files were found in loaders/.");
 
+  const effectiveHwVersion = chip.reportedHwVersion ?? chip.hwVersion;
   const parsed = [];
   const failures = [];
   for (const file of available) {
@@ -59,7 +60,7 @@ export async function findCompatibleDa(chip) {
   for (const loader of parsed) {
     for (const entry of loader.metadata.entries) {
       if (entry.hwCode !== chip.hwCode) continue;
-      if (entry.hwVersion > chip.hwVersion && chip.hwVersion !== 0) continue;
+      if (entry.hwVersion > effectiveHwVersion && effectiveHwVersion !== 0) continue;
       if (entry.swVersion > chip.swVersion && chip.swVersion !== 0) continue;
       candidates.push({ loader, entry });
     }

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b1020">
+  <title>MTKWeb</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./src/main.js"></script>
+</head>
+<body>
+  <main class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="./" aria-label="MTKWeb home">
+        <span class="brand-icon">M</span>
+        <span><strong>MTKWeb</strong><small>MediaTek USB toolkit</small></span>
+      </a>
+      <span class="build-tag">JavaScript port · Preview</span>
+    </header>
+
+    <section class="hero">
+      <div class="eyebrow">BROM CONNECTION</div>
+      <h1>Connect your MediaTek device</h1>
+      <p>Use WebUSB to inspect a connected MediaTek USB device directly from this browser. This preview only reads USB descriptors; it does not send BROM commands or modify device storage.</p>
+      <div class="button-row">
+        <button id="connect-button" class="button button-primary">Connect device</button>
+        <button id="disconnect-button" class="button button-secondary" disabled>Disconnect</button>
+      </div>
+      <p class="support-note" id="browser-support">Checking WebUSB support…</p>
+    </section>
+
+    <section class="content-grid">
+      <article class="panel device-panel">
+        <div class="panel-heading">
+          <div><div class="eyebrow">DEVICE</div><h2>Connection status</h2></div>
+          <span id="device-state" class="state state-idle">Not connected</span>
+        </div>
+        <div id="device-summary" class="empty-state">No device selected yet.</div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-heading">
+          <div><div class="eyebrow">USB DESCRIPTORS</div><h2>Interfaces & endpoints</h2></div>
+        </div>
+        <pre id="descriptor-output" class="code-output">Waiting for a device…</pre>
+      </article>
+    </section>
+
+    <section class="notice">
+      <strong>Safety mode</strong>
+      <span>Detection only. BROM handshake, DA upload, read, write, erase and format operations are not enabled in this preview.</span>
+    </section>
+
+    <footer>MTKWeb · Browser-side JavaScript · Requires HTTPS or localhost and a WebUSB-compatible browser.</footer>
+  </main>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

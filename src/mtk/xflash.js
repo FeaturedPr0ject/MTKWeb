@@ -636,9 +636,12 @@ export class MtkXFlash {
     const partition = options.partition || "user";
     const address = Number(options.address ?? 0);
     if (!Number.isSafeInteger(address) || address < 0) throw new Error("Invalid flash read address.");
-    const resolved = this.resolveStorage(partition, options.length);
+    const requestedLength = Number(options.length);
+    const resolved = this.resolveStorage(partition, requestedLength);
     const length = resolved.length;
-    if (!length || address + length > resolved.capacity) throw new Error("Read range exceeds the selected storage area.");
+    if (!length || length !== requestedLength || address + length > resolved.capacity) {
+      throw new Error("Read range exceeds the selected storage area.");
+    }
     if (length > 0x8000000) throw new Error("Single read is limited to 128 MiB in this browser build.");
     if (this.chip.security?.memoryReadAuth) {
       throw new Error("The device reports memory-read authorization is required. Supply authorized authentication before reading.");
@@ -686,6 +689,7 @@ export class MtkXFlash {
       throw new Error("Invalid flash write length.");
     }
     const resolved = this.resolveStorage(partition, length);
+    if (resolved.length !== length) throw new Error("Write length exceeds the selected storage area.");
     const paddedLength = Math.ceil(length / 512) * 512;
     if (paddedLength > 0x8000000) throw new Error("Single write is limited to 128 MiB in this browser build.");
     if (address + paddedLength > resolved.capacity) throw new Error("Padded write range exceeds the selected storage area.");
@@ -727,7 +731,9 @@ export class MtkXFlash {
       throw new Error("Erase range must use positive 512-byte aligned address and length values.");
     }
     const resolved = this.resolveStorage(partition, length);
-    if (address + length > resolved.capacity) throw new Error("Erase range exceeds the selected storage area.");
+    if (resolved.length !== length || address + length > resolved.capacity) {
+      throw new Error("Erase range exceeds the selected storage area.");
+    }
 
     await this.sendValue(XFLASH_COMMANDS.FORMAT);
     await this.expectStatus(0, "FORMAT");

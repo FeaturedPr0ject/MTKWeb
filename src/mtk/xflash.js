@@ -316,6 +316,9 @@ export class MtkXFlash {
     const entry = selection?.entry;
     const loader = selection?.loader;
     if (!entry || !loader?.bytes) throw new Error("A fully downloaded, parsed DA file is required.");
+    if (loader.metadata?.version === "V6") {
+      throw new Error("The selected DA is V6/XML. XML Stage 1/Stage 2 is not implemented yet; select a V5 XFlash DA.");
+    }
     if (!entry.regions || entry.regions.length < 3) {
       throw new Error("Selected DA entry does not contain Stage 1 and Stage 2 regions.");
     }

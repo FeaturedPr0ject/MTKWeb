@@ -191,6 +191,7 @@ export class MtkXFlash {
   async sendFrame(data, type = DATA_TYPE_PROTOCOL_FLOW) {
     const bytes = asBytes(data);
     await this.transport.write(frameHeader(bytes.byteLength, type));
+    if (!bytes.byteLength) await this.transport.write(new Uint8Array());
     for (let offset = 0; offset < bytes.byteLength; offset += 0x200) {
       await this.transport.write(bytes.subarray(offset, Math.min(offset + 0x200, bytes.byteLength)));
     }
@@ -366,6 +367,7 @@ export class MtkXFlash {
     if (!emi.byteLength) throw new Error("EMI data is empty.");
     await this.sendValue(XFLASH_COMMANDS.INIT_EXT_RAM);
     await this.expectStatus(0, "INIT_EXT_RAM");
+    await delay(10);
     await this.sendValue(emi.byteLength);
     await this.sendParameters(emi);
     return true;

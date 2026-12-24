@@ -500,6 +500,10 @@ async function runXflashDa() {
       throw new Error("Preloader initialization and a compatible DA selection are required.");
     }
     let xflash = autoDaResult.xflash;
+    if (xflash?.stage2Ready) {
+      showToast("XFlash DA Stage 2 is already active.");
+      return;
+    }
     if (!xflash || xflash.transport !== autoDaResult.preloader.transport) {
       xflash = new MtkXFlash(autoDaResult.preloader.transport, {
         chip: autoDaResult.chip,
@@ -551,12 +555,25 @@ function getXflashSession() {
 }
 
 function getXflashPartitionAndAddress() {
-  const partition = document.querySelector("#xflash-partition")?.value || "user";
-  const address = Number(document.querySelector("#xflash-address")?.value ?? 0);
+  let partition = document.querySelector("#xflash-partition")?.value || "user";
+  let address = Number(document.querySelector("#xflash-address")?.value ?? 0);
+  let gptSize = null;
+  let gptName = null;
+  const gptSelect = document.querySelector("#xflash-gpt-partition");
+  const selected = gptSelect?.selectedOptions?.[0];
+  if (selected && selected.value !== "raw") {
+    partition = "user";
+    address = Number(selected.dataset.start);
+    gptSize = Number(selected.dataset.size);
+    gptName = selected.textContent;
+  }
   if (!Number.isSafeInteger(address) || address < 0) {
     throw new Error("Enter a valid non-negative byte address.");
   }
-  return { partition, address };
+  if (gptSize !== null && (!Number.isSafeInteger(gptSize) || gptSize <= 0)) {
+    throw new Error("The selected GPT partition has an invalid size.");
+  }
+  return { partition, address, gptSize, gptName };
 }
 
 async function runXflashRead() {
@@ -564,9 +581,10 @@ async function runXflashRead() {
   if (button) button.disabled = true;
   try {
     const xflash = getXflashSession();
-    const { partition, address } = getXflashPartitionAndAddress();
+    const { partition, address, gptSize, gptName } = getXflashPartitionAndAddress();
     const length = Number(document.querySelector("#xflash-read-length")?.value);
     if (!Number.isSafeInteger(length) || length <= 0) throw new Error("Enter a valid read length.");
+    if (gptSize !== null && length > gptSize) throw new Error("Read length exceeds GPT partition " + gptName + ".");
     addLog("Reading " + length + " bytes from " + partition + " at 0x" + address.toString(16) + ".");
     const data = await xflash.readFlash({ partition, address, length });
     const blob = new Blob([data], { type: "application/octet-stream" });
@@ -592,13 +610,14 @@ async function runXflashWrite() {
   if (button) button.disabled = true;
   try {
     const xflash = getXflashSession();
-    const { partition, address } = getXflashPartitionAndAddress();
+    const { partition, address, gptSize, gptName } = getXflashPartitionAndAddress();
     const confirmed = document.querySelector("#xflash-write-confirm")?.checked === true;
     const file = document.querySelector("#xflash-write-file")?.files?.[0];
     if (!file) throw new Error("Choose an image file first.");
     if (!confirmed) throw new Error("Confirm that the selected image and storage area are correct.");
     const data = new Uint8Array(await file.arrayBuffer());
-    addLog("Writing " + data.byteLength + " bytes from " + file.name + " to " + partition + ".");
+    if (gptSize !== null && data.byteLength > gptSize) throw new Error("Image is larger than GPT partition " + gptName + ".");
+    addLog("Writing " + data.byteLength + " bytes from " + file.name + " to " + (gptName || partition) + ".");
     const result = await xflash.writeFlash({ partition, address, data, confirmed: true });
     addLog("Write completed: " + result.bytesWritten + " bytes.");
     showToast("Flash write completed.");
@@ -614,11 +633,12 @@ async function runXflashErase() {
   if (button) button.disabled = true;
   try {
     const xflash = getXflashSession();
-    const { partition, address } = getXflashPartitionAndAddress();
+    const { partition, address, gptSize, gptName } = getXflashPartitionAndAddress();
     const length = Number(document.querySelector("#xflash-erase-length")?.value);
     const confirmed = document.querySelector("#xflash-erase-confirm")?.checked === true;
     if (!confirmed) throw new Error("Confirm that you understand the selected range will be erased.");
-    addLog("Erasing " + length + " bytes from " + partition + " at 0x" + address.toString(16) + ".");
+    if (gptSize !== null && length > gptSize) throw new Error("Erase length exceeds GPT partition " + gptName + ".");
+    addLog("Erasing " + length + " bytes from " + (gptName || partition) + " at 0x" + address.toString(16) + ".");
     const result = await xflash.eraseFlash({ partition, address, length, confirmed: true });
     addLog("Erase completed: " + result.bytesErased + " bytes.");
     showToast("Flash erase completed.");
@@ -627,6 +647,42 @@ async function runXflashErase() {
     showToast(error.message);
   }
   if (!managerView.hidden) renderManager("erase");
+}
+
+async function runMtkAuthorization() {
+  const button = document.querySelector("#mtk-auth-button");
+  if (button) button.disabled = true;
+  try {
+    const preloader = autoDaResult?.preloader;
+    if (!preloader?.initialized || !preloader.info?.security) {
+      throw new Error("Preloader is not initialized.");
+    }
+    const authFile = document.querySelector("#mtk-auth-file")?.files?.[0];
+    const certFile = document.querySelector("#mtk-cert-file")?.files?.[0];
+
+    if (preloader.info.security.daa && !preloader.info.security.daaAuthenticated) {
+      if (!authFile) throw new Error("Choose the authorized DA authentication file.");
+      const authData = new Uint8Array(await authFile.arrayBuffer());
+      await preloader.sendAuth(authData);
+      preloader.info.security.daaAuthenticated = true;
+      addLog("Authorized DA authentication data accepted.");
+    }
+    if (preloader.info.security.certificateRequired && !preloader.info.security.certificateAccepted) {
+      if (!certFile) throw new Error("Choose the matching root certificate file.");
+      const certData = new Uint8Array(await certFile.arrayBuffer());
+      await preloader.sendRootCert(certData);
+      preloader.info.security.certificateAccepted = true;
+      addLog("Root certificate accepted.");
+    }
+    autoDaResult.chip.security = preloader.info.security;
+    autoDaState = "Supplied authorization material was accepted by the boot ROM.";
+    addLog(autoDaState);
+    showToast("Authorization accepted.");
+  } catch (error) {
+    addLog("Authorization failed: " + error.message);
+    showToast(error.message);
+  }
+  if (!managerView.hidden) renderManager("tools");
 }
 
 function showManager(info) {
@@ -710,10 +766,27 @@ managerPanel.addEventListener("click", event => {
   const button = event.target?.closest?.("button");
   if (!button) return;
   if (button.id === "crash-to-brom-button") runMtkCrasher();
+  else if (button.id === "mtk-auth-button") runMtkAuthorization();
   else if (button.id === "xflash-load-da-button") runXflashDa();
   else if (button.id === "xflash-read-button") runXflashRead();
   else if (button.id === "xflash-write-button") runXflashWrite();
   else if (button.id === "xflash-erase-button") runXflashErase();
+});
+
+managerPanel.addEventListener("change", event => {
+  if (event.target?.id !== "xflash-gpt-partition") return;
+  const option = event.target.selectedOptions?.[0];
+  if (!option || option.value === "raw") return;
+  const address = Number(option.dataset.start);
+  const size = Number(option.dataset.size);
+  const addressInput = document.querySelector("#xflash-address");
+  const readLength = document.querySelector("#xflash-read-length");
+  const eraseLength = document.querySelector("#xflash-erase-length");
+  const partition = document.querySelector("#xflash-partition");
+  if (partition) partition.value = "user";
+  if (addressInput) addressInput.value = String(address);
+  if (readLength) readLength.value = String(Math.min(size, 1048576));
+  if (eraseLength) eraseLength.value = String(Math.min(size, 1048576));
 });
 
 disconnectButton.addEventListener("click", disconnect);

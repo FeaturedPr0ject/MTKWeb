@@ -1,6 +1,6 @@
 import { MtkPreloader } from "./mtk/preloader.js";
 import { MtkCrasher } from "./mtk/crasher.js";
-import { MtkXFlash } from "./mtk/xflash.js?v=20261224-02";
+import { MtkXFlash } from "./mtk/xflash.js?v=20261224-03";
 import { findBundledEmiForChip, findBundledEmiByCid } from "./mtk/preloader-catalog.js?v=20261224-02";
 import { findCompatibleDa } from "./da/da-catalog.js?v=20261224-02";
 import {

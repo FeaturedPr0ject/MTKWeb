@@ -1,4 +1,4 @@
-import { extractEmiFromPreloader } from "./xflash.js";
+import { extractEmiFromPreloader } from "./xflash.js?v=20261224-02";
 
 const REPOSITORY = "FeaturedPr0ject/MTKWeb";
 const BRANCH = "webusb";

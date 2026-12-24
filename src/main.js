@@ -249,7 +249,10 @@ async function autoInitializeBrom(device) {
     addLog("BROM handshake successful on interface " + protocol.interfaceNumber + ".");
     autoDaState = "BROM handshake successful. Reading chip identifiers…";
     if (!managerView.hidden) renderManager("tools");
-    const selection = await findCompatibleDa(protocol.chip);
+    const selection = await findCompatibleDa(protocol.chip, message => {
+      autoDaState = message;
+      if (!managerView.hidden) renderManager("tools");
+    });
     autoDaResult = { chip: protocol.chip, selection };
     autoDaState = "Chip identified. Compatible DA selected automatically. DA transfer is not implemented in this build.";
     addLog("Chip HW " + protocol.chip.hwCode.toString(16) + " identified; selected " + selection.loader.name + " entry #" + selection.entry.index + ".");

@@ -1,3 +1,4 @@
+import { MtkPreloader } from "./mtk/preloader.js";
 import { findCompatibleDa } from "./da/da-catalog.js";
 import {
   closeDevice,
@@ -249,23 +250,48 @@ function renderManager(view = "overview") {
 
 async function autoInitializeBrom(device) {
   autoDaResult = null;
-  autoDaState = "BROM detected. Starting protocol handshake…";
+  autoDaState = "MediaTek device detected. Starting protocol handshake…";
   addLog(autoDaState);
-  if (!managerView.hidden) renderManager("tools");
+  renderManager("tools");
+  let preloader = null;
   try {
     const protocol = await runBromHandshake(device);
-    addLog("BROM handshake successful on interface " + protocol.interfaceNumber + ".");
-    autoDaState = "BROM handshake successful. Reading chip identifiers…";
-    if (!managerView.hidden) renderManager("tools");
-    const selection = await findCompatibleDa(protocol.chip, message => {
+    addLog("MediaTek handshake successful on interface " + protocol.interfaceNumber + ".");
+    preloader = new MtkPreloader(protocol.transport, {
+      onProgress: message => {
+        autoDaState = message;
+        addLog(message);
+        if (!managerView.hidden) renderManager("tools");
+      }
+    });
+    const initialized = await preloader.initialize();
+    const chip = {
+      ...initialized.chip,
+      targetConfig: initialized.targetConfig,
+      bootloaderVersion: initialized.bootloaderVersion,
+      bromVersion: initialized.bromVersion,
+      isBrom: initialized.isBrom,
+      meid: initialized.meid,
+      socid: initialized.socid,
+      security: initialized.security
+    };
+    addLog("Preloader.init completed for HW 0x" + chip.hwCode.toString(16).toUpperCase() +
+      " (" + chip.name + ").");
+    autoDaState = initialized.isBrom
+      ? "BROM initialized. Checking compatible Download Agent…"
+      : "Preloader initialized. BROM transition is the next step.";
+    renderManager("tools");
+
+    const selection = await findCompatibleDa(chip, message => {
       autoDaState = message;
+      addLog(message);
       if (!managerView.hidden) renderManager("tools");
     });
-    autoDaResult = { chip: protocol.chip, selection };
-    autoDaState = "Chip identified. Compatible DA selected automatically. DA transfer is not implemented in this build.";
-    addLog("Chip HW " + protocol.chip.hwCode.toString(16) + " identified; selected " + selection.loader.name + " entry #" + selection.entry.index + ".");
+    autoDaResult = { chip, selection, preloader, initialized };
+    autoDaState = "Chip profile and security data loaded. Compatible DA selected; DA Stage 1 has not been sent.";
+    addLog(autoDaState);
   } catch (error) {
-    autoDaState = "Automatic DA preparation failed: " + error.message;
+    autoDaState = "MTK initialization failed: " + error.message;
     addLog(autoDaState);
   }
   if (!managerView.hidden) renderManager(currentView);
@@ -331,11 +357,7 @@ connectButton.addEventListener("click", async () => {
     if (device.vendorId === 0x0e8d) {
       setState(info.mode + " · USB connected", "connected");
       showManager(info);
-      if (device.productId === 0x0003) {
-        await autoInitializeBrom(device);
-      } else {
-        autoDaState = "Preloader detected. Connect the device in BROM mode to start automatic DA analysis.";
-      }
+      await autoInitializeBrom(device);
       showToast("MediaTek USB device connected.");
     } else {
       setState(info.mode + " detected", "connected");

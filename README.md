@@ -1,6 +1,26 @@
 # MTKWeb
 
-A browser-based MediaTek USB toolkit. The long-term goal is to port the relevant `mtkclient` Python transport and BROM protocol code to JavaScript and use WebUSB for direct device communication.
+A browser-based MediaTek USB toolkit. The goal is to port the relevant `mtkclient` transport and BROM protocol logic from Python to JavaScript, using WebUSB for direct communication.
+
+## GitHub Pages
+
+MTKWeb is designed as a static website. No Node.js server, Python runtime, or local bridge is required after deployment.
+
+To publish it:
+
+1. Open the repository **Settings**.
+2. Select **Pages** in the sidebar.
+3. Under **Build and deployment**, choose **Deploy from a branch**.
+4. Select branch `webusb-js-port` and folder `/ (root)`.
+5. Save and wait for GitHub Pages to finish publishing.
+
+The published address will normally be:
+
+`https://featuredpr0ject.github.io/MTKWeb/`
+
+If the repository owner or repository name changes, the Pages address may change too.
+
+For local testing, serve the folder from localhost (for example, `npx serve .`). Open it in Chrome or Edge. WebUSB requires HTTPS or localhost and explicit USB permission.
 
 ## Current preview
 
@@ -11,16 +31,6 @@ A browser-based MediaTek USB toolkit. The long-term goal is to port the relevant
 - No Python runtime or local bridge.
 - No BROM commands, DA upload, partition read/write, erase or format operations yet.
 
-## Run locally
-
-Serve this folder from localhost. For example, with Node.js installed:
-
-```powershell
-npx serve .
-```
-
-Open the localhost URL in Chrome or Edge and select **Connect device**. WebUSB requires a secure context (HTTPS or localhost) and user permission.
-
 ## Porting roadmap
 
 1. WebUSB device discovery and descriptor inspection.
@@ -29,8 +39,12 @@ Open the localhost URL in Chrome or Edge and select **Connect device**. WebUSB r
 4. Read-only chip identification and protocol response parsing.
 5. Read-only partition metadata and backup features after protocol validation.
 
-The first preview intentionally stops after descriptor inspection. USB descriptors differ across devices and drivers; do not assume a fixed interface or endpoint number.
+The first preview intentionally stops after descriptor inspection. USB descriptors differ across devices and drivers; do not assume a fixed interface or endpoint number. WebUSB support also depends on the browser and operating-system USB driver.
 
 ## Upstream reference and licensing
 
-The protocol reference is [bkerler/mtkclient](https://github.com/bkerler/mtkclient), which is licensed under GPL-3.0. This initial preview is an original WebUSB UI/descriptor inspector and does not copy its Python implementation. Before porting source-derived protocol code, keep the required GPL-3.0 notices and make the licensing of the combined project compatible.
+MTKWeb references [bkerler/mtkclient](https://github.com/bkerler/mtkclient), which is licensed under GPL-3.0. The project is licensed under **GNU GPL version 3.0**. When incorporating or adapting upstream code, preserve its copyright and license notices, identify modified files, and provide the corresponding source as required by GPL-3.0.
+
+This repository's initial WebUSB UI and descriptor-inspection code was written for MTKWeb. Ported or adapted upstream components must retain their original attribution and notices.
+
+See [LICENSE](LICENSE) for the full license text.

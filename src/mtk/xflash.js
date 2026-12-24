@@ -670,10 +670,6 @@ export class MtkXFlash {
     if (this.chip.security?.configurationKnown === false) {
       throw new Error("Target security configuration could not be read. Read is blocked until device security requirements are known.");
     }
-    if (this.chip.security?.memoryReadAuth) {
-      throw new Error("The device reports memory-read authorization is required. Supply authorized authentication before reading.");
-    }
-
     await this.beginRead(address, length, resolved.storage, resolved.partType);
     const chunks = [];
     let remaining = length;
@@ -706,9 +702,6 @@ export class MtkXFlash {
     if (options.confirmed !== true) throw new Error("Flash writes require explicit confirmation.");
     if (this.chip.security?.configurationKnown === false) {
       throw new Error("Target security configuration could not be read. Write is blocked until device security requirements are known.");
-    }
-    if (this.chip.security?.memoryWriteAuth) {
-      throw new Error("The device reports memory-write authorization is required.");
     }
     const partition = options.partition || "user";
     const address = Number(options.address ?? 0);
@@ -752,9 +745,6 @@ export class MtkXFlash {
     if (options.confirmed !== true) throw new Error("Flash erasure requires explicit confirmation.");
     if (this.chip.security?.configurationKnown === false) {
       throw new Error("Target security configuration could not be read. Erase is blocked until device security requirements are known.");
-    }
-    if (this.chip.security?.memoryWriteAuth) {
-      throw new Error("The device reports memory-write authorization is required.");
     }
     const partition = options.partition || "user";
     const address = Number(options.address ?? 0);

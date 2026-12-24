@@ -111,12 +111,38 @@ export async function runBromHandshake(device, retries = 3) {
           }
         }
         if (success) {
+          const sendCommand = async (command, responseLength) => {
+            const sent = await device.transferOut(pair.output.endpointNumber, new Uint8Array([command]));
+            if (sent.status !== "ok" || sent.bytesWritten !== 1) throw new Error("BROM command write failed.");
+            const echo = await device.transferIn(pair.input.endpointNumber, 1);
+            if (echo.status !== "ok" || !echo.data || echo.data.byteLength !== 1 ||
+                echo.data.getUint8(0) !== command) throw new Error("BROM command echo mismatch: 0x" + command.toString(16));
+            if (!responseLength) return new Uint8Array();
+            const response = await device.transferIn(pair.input.endpointNumber, responseLength);
+            if (response.status !== "ok" || !response.data || response.data.byteLength !== responseLength) {
+              throw new Error("Incomplete BROM response for command 0x" + command.toString(16));
+            }
+            return new Uint8Array(response.data.buffer, response.data.byteOffset, response.data.byteLength);
+          };
+          const hw = await sendCommand(0xfd, 4);
+          const hwValue = new DataView(hw.buffer, hw.byteOffset, hw.byteLength).getUint32(0, true);
+          const versions = await sendCommand(0xfc, 8);
+          const versionView = new DataView(versions.buffer, versions.byteOffset, versions.byteLength);
+          const chip = {
+            hwCode: (hwValue >>> 16) & 0xffff,
+            hwVersion: hwValue & 0xffff,
+            hwSubCode: versionView.getUint16(0, false),
+            reportedHwVersion: versionView.getUint16(2, false),
+            swVersion: versionView.getUint16(4, false),
+            versionReserved: versionView.getUint16(6, false)
+          };
           return {
             success: true,
             interfaceNumber: pair.interfaceNumber,
             endpointIn: pair.input.endpointNumber,
             endpointOut: pair.output.endpointNumber,
-            protocol: "MediaTek BROM sync"
+            protocol: "MediaTek BROM sync",
+            chip
           };
         }
       }

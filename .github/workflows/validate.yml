@@ -12,10 +12,12 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout webusb branch
-        uses: actions/checkout@v4
-        with:
-          ref: webusb
+      - name: Download source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 "https://codeload.github.com/FeaturedPr0ject/MTKWeb/tar.gz/${GITHUB_SHA}" -o source.tar.gz
+          tar -xzf source.tar.gz --strip-components=1 -C "$GITHUB_WORKSPACE"
       - uses: actions/setup-node@v4
         with:
           node-version: 22

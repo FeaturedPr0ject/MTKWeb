@@ -1,3 +1,5 @@
+import { scanBundledDaFiles } from "./da/da-catalog.js";
+
 import {
   closeDevice,
   isWebUsbSupported,
@@ -105,14 +107,14 @@ function overviewMarkup() {
 function executeDaMarkup() {
   return `
     <article class="info-card" style="margin-top:16px">
-      <h2>Execute DA</h2>
-      <p>Select a Download Agent file for the connected MediaTek device. Execution stays locked until BROM handshake, DA upload and chipset compatibility checks are implemented.</p>
+      <h2>Universal MediaTek DA</h2>
+      <p>Scan the DA files bundled in this website. MTKWeb checks the local loaders folder and reports which files are available.</p>
       <div class="action-row">
-        <input id="da-file" type="file" accept=".bin,.da,.img,application/octet-stream">
-        <button id="execute-da-button" class="button button-primary" type="button" disabled>Execute DA</button>
+        <button id="scan-da-button" class="button button-primary" type="button">Scan bundled DA files</button>
+        <button id="execute-da-button" class="button button-secondary" type="button" disabled>Execute DA</button>
       </div>
-      <p id="da-file-status" class="safety-note">No DA file selected. MT6761 compatibility has not been verified.</p>
-      <p class="safety-note">Selecting a file does not upload or execute it. No data is sent to the phone.</p>
+      <div id="da-file-status" class="safety-note" aria-live="polite">DA files have not been scanned yet.</div>
+      <p class="safety-note">This scan only checks whether files exist on the website. It does not identify chipset compatibility, upload a DA or send commands to the phone. Execute DA remains locked until the BROM and DA protocols are implemented.</p>
     </article>
   `;
 }
@@ -332,15 +334,32 @@ function renderManager(view = "overview") {
     button.setAttribute("aria-current", button.dataset.view === view ? "page" : "false");
   });
 
-  const daFileInput = document.querySelector("#da-file");
+  const scanDaButton = document.querySelector("#scan-da-button");
   const daFileStatus = document.querySelector("#da-file-status");
-  if (daFileInput && daFileStatus) {
-    daFileInput.addEventListener("change", () => {
-      const file = daFileInput.files?.[0];
-      daFileStatus.textContent = file
-        ? "Selected: " + file.name + " (" + file.size.toLocaleString() + " bytes). Execute DA is locked because the BROM/DA protocol is not implemented."
-        : "No DA file selected. MT6761 compatibility has not been verified.";
-      addLog(file ? "DA file selected locally: " + file.name : "DA file selection cleared.");
+  if (scanDaButton && daFileStatus) {
+    scanDaButton.addEventListener("click", async () => {
+      scanDaButton.disabled = true;
+      daFileStatus.textContent = "Checking bundled DA files…";
+      try {
+        const results = await scanBundledDaFiles();
+        const available = results.filter(item => item.available);
+        const missing = results.filter(item => !item.available);
+        daFileStatus.innerHTML = "";
+        const summary = document.createElement("p");
+        summary.textContent = available.length + " of " + results.length + " DA files found in ./loaders/.";
+        daFileStatus.append(summary);
+        for (const item of results) {
+          const line = document.createElement("div");
+          line.textContent = (item.available ? "✓ " : "✕ ") + item.name + (item.available ? " · " + item.sizeLabel : " · not found");
+          daFileStatus.append(line);
+        }
+        addLog("Bundled DA scan: " + available.length + "/" + results.length + " files found; " + missing.length + " missing.");
+      } catch (error) {
+        daFileStatus.textContent = "DA scan failed: " + error.message;
+        addLog("Bundled DA scan failed: " + error.message);
+      } finally {
+        scanDaButton.disabled = false;
+      }
     });
   }
 

@@ -1,11 +1,13 @@
 import { MtkPreloader } from "./mtk/preloader.js";
+import { MtkCrasher } from "./mtk/crasher.js";
 import { findCompatibleDa } from "./da/da-catalog.js";
 import {
   closeDevice,
   isWebUsbSupported,
   openAndInspect,
   requestMtkDevice,
-  runBromHandshake
+  runBromHandshake,
+  waitForMtkReconnect
 } from "./usb.js";
 
 const connectView = document.querySelector("#connect-view");
@@ -134,7 +136,11 @@ function executeDaMarkup() {
         <div class="info-pair"><span>DA entry</span><strong>#${selected.entry.index}</strong></div>
         <div class="info-pair"><span>Matching entries</span><strong>${selected.candidateCount}</strong></div>
       ` : ""}
-      <p class="safety-note">BROM sync, basic chip identifiers, target security flags and DA selection are implemented as a partial port. DA upload, jump, flash read/write and erase are not yet connected.</p>
+      ${chip && (!chip.isBrom || !chip.meid) ? `
+        <button id="crash-to-brom-button" class="button button-primary" type="button">Try MTKClient crash modes</button>
+      ` : ""}
+      ${chip?.isBrom ? `<p class="safety-note">BROM mode confirmed by GET_BL_VER.</p>` : ""}
+      <p class="safety-note">Preloader initialization, chip profile, register access, SEND_DA and JUMP_DA are ported as protocol functions. DA Stage 2 and storage commands are still being integrated.</p>
     </article>
   `;
 }
@@ -297,6 +303,95 @@ async function autoInitializeBrom(device) {
   if (!managerView.hidden) renderManager(currentView);
 }
 
+async function runMtkCrasher() {
+  const button = document.querySelector("#crash-to-brom-button");
+  if (button) button.disabled = true;
+  const initial = autoDaResult?.preloader;
+  if (!initial) {
+    showToast("Preloader is not initialized.");
+    return;
+  }
+
+  autoDaState = "Starting MTKClient crash sequence…";
+  addLog(autoDaState);
+  renderManager("tools");
+
+  try {
+    const crasher = new MtkCrasher(initial, {
+      onProgress: message => {
+        autoDaState = message;
+        addLog(message);
+        if (!managerView.hidden) renderManager("tools");
+      }
+    });
+
+    const result = await crasher.run(async ({ mode }) => {
+      autoDaState = "Waiting for BROM USB device after crash mode " + mode + "…";
+      addLog(autoDaState);
+      const device = await waitForMtkReconnect({
+        previousDevice: activeDevice,
+        productIds: [0x0003, 0xf200, 0xd1e9, 0xd1e2, 0xd1ec, 0xd1dd],
+        timeoutMs: 9000
+      });
+      if (!device) {
+        addLog("No authorized BROM re-enumeration was detected for crash mode " + mode + ".");
+        return null;
+      }
+
+      activeDevice = device;
+      activeInfo = await openAndInspect(device);
+      renderDevice(activeInfo);
+      sidebarDeviceId.textContent = activeInfo.vendorId + " · " + activeInfo.productId;
+      addLog("Reconnected as " + activeInfo.vendorId + " : " + activeInfo.productId + ".");
+      const protocol = await runBromHandshake(device);
+      const next = new MtkPreloader(protocol.transport, {
+        onProgress: message => {
+          autoDaState = message;
+          addLog(message);
+          if (!managerView.hidden) renderManager("tools");
+        }
+      });
+      const initialized = await next.initialize();
+      const chip = {
+        ...initialized.chip,
+        targetConfig: initialized.targetConfig,
+        bootloaderVersion: initialized.bootloaderVersion,
+        bromVersion: initialized.bromVersion,
+        isBrom: initialized.isBrom,
+        meid: initialized.meid,
+        socid: initialized.socid,
+        security: initialized.security
+      };
+      autoDaResult = { ...autoDaResult, chip, preloader: next, initialized };
+      if (initialized.isBrom) {
+        const selection = await findCompatibleDa(chip, message => {
+          autoDaState = message;
+          addLog(message);
+        });
+        autoDaResult.selection = selection;
+      }
+      return next;
+    });
+
+    if (result.success) {
+      autoDaResult.preloader = result.preloader;
+      autoDaState = "BROM mode confirmed. Crash attempts: " + result.attempts.length + ".";
+      addLog(autoDaState);
+      showToast("BROM mode detected.");
+    } else {
+      autoDaState = "BROM was not confirmed. Attempted modes: " +
+        result.attempts.map(item => item.mode).join(", ") + ".";
+      addLog(autoDaState);
+      showToast("BROM transition was not confirmed.");
+    }
+  } catch (error) {
+    autoDaState = "MTK crasher failed: " + error.message;
+    addLog(autoDaState);
+    showToast(error.message);
+  }
+  if (!managerView.hidden) renderManager("tools");
+}
+
 function showManager(info) {
   connectView.hidden = true;
   managerView.hidden = false;
@@ -370,6 +465,13 @@ connectButton.addEventListener("click", async () => {
     showToast(error.message);
   } finally {
     connectButton.disabled = Boolean(activeDevice);
+  }
+});
+
+
+managerPanel.addEventListener("click", event => {
+  if (event.target?.id === "crash-to-brom-button") {
+    runMtkCrasher();
   }
 });
 

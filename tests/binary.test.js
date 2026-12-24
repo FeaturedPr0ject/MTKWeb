@@ -36,7 +36,7 @@ test("swapBytes16 swaps adjacent bytes without mutating input", () => {
 });
 
 test("checksum helpers handle full words and trailing bytes", () => {
-  assert.equal(checksum16Xor(new Uint8Array([0x34, 0x12, 0x78])), 0x126c);
+  assert.equal(checksum16Xor(new Uint8Array([0x34, 0x12, 0x78])), 0x124c);
   assert.equal(checksum32SumLE(new Uint8Array([1, 0, 0, 0, 2])), 3);
 });
 

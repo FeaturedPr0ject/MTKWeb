@@ -433,6 +433,26 @@ async function autoInitializeBrom(device) {
       : "MTK initialization failed: " + error.message;
     addLog(autoDaState);
   }
+  const security = autoDaResult?.chip?.security;
+  const confirmedUnprotected = security?.configurationKnown === true &&
+    security.sbc === false &&
+    security.sla === false &&
+    security.daa === false &&
+    security.certificateRequired === false;
+
+  if (autoDaResult?.selection && confirmedUnprotected) {
+    autoDaState = "No SBC/SLA/DAA/CERT protection detected. Automatically starting compatible XFlash DA…";
+    addLog(autoDaState);
+    renderManager("tools");
+    await runXflashDa();
+  } else if (autoDaResult?.selection) {
+    const reason = security?.configurationKnown !== true
+      ? "Security configuration is unknown; automatic DA transfer is blocked."
+      : "Device security requires authorization; automatic DA transfer is blocked.";
+    autoDaState = reason;
+    addLog(reason);
+  }
+
   if (!managerView.hidden) renderManager(currentView);
 }
 

@@ -409,11 +409,38 @@ export class MtkXFlash {
     }
 
     if (this.connectionAgent === "brom") {
-      if (!options.emiData) {
-        throw new Error("The connection agent is BROM. Provide EMI data extracted from the matching device preloader before loading Stage 2.");
+      let emiData = options.emiData || null;
+      if (!emiData && Array.isArray(options.preloaderCandidates) && options.preloaderCandidates.length) {
+        this.progress("Reading eMMC CID and searching selected preloader folder…");
+        const emmc = await this.getEmmcInfo();
+        if (!emmc?.cid || emmc.cid.byteLength < 8) {
+          throw new Error("Could not read eMMC CID to identify the matching preloader.");
+        }
+        const cidPrefix = emmc.cid.subarray(0, 8);
+        for (const candidate of options.preloaderCandidates) {
+          const bytes = asBytes(candidate.bytes);
+          let match = false;
+          outer: for (let i = 0; i <= bytes.length - cidPrefix.length; i++) {
+            for (let j = 0; j < cidPrefix.length; j++) {
+              if (bytes[i + j] !== cidPrefix[j]) continue outer;
+            }
+            match = true;
+            break;
+          }
+          if (!match) continue;
+          try {
+            const extracted = extractEmiFromPreloader(bytes, "XFLASH");
+            emiData = extracted.data;
+            this.progress("Matching preloader found: " + candidate.name + " (EMI v" + extracted.version + ").");
+            break;
+          } catch {}
+        }
       }
-      this.progress("Initializing external DRAM with supplied EMI…");
-      await this.sendEmi(options.emiData);
+      if (!emiData) {
+        throw new Error("No matching preloader/EMI found. Select the firmware Preloader folder; MTKClient matches it using the eMMC CID.");
+      }
+      this.progress("Initializing external DRAM with matching EMI…");
+      await this.sendEmi(emiData);
     }
 
     this.progress("Booting XFlash DA Stage 2…");

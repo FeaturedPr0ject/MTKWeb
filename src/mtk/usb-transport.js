@@ -6,6 +6,7 @@ export class MtkUsbTransport {
     this.inputEndpoint = pair.input.endpointNumber;
     this.outputEndpoint = pair.output.endpointNumber;
     this.maxPacketSize = pair.input.packetSize || 64;
+    this.maxReadSize = 0x10000;
     this.closed = false;
     this.claimed = true;
   }
@@ -34,7 +35,7 @@ export class MtkUsbTransport {
     let offset = 0;
     let emptyReads = 0;
     while (offset < length) {
-      const requested = Math.min(this.maxPacketSize, length - offset);
+      const requested = Math.min(this.maxReadSize, length - offset);
       const result = await this.device.transferIn(this.inputEndpoint, requested);
       if (result.status !== "ok" || !result.data) {
         throw new Error("USB read failed: " + result.status + ".");

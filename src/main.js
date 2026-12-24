@@ -1,6 +1,7 @@
 import { MtkPreloader } from "./mtk/preloader.js";
 import { MtkCrasher } from "./mtk/crasher.js";
-import { MtkXFlash } from "./mtk/xflash.js?v=20261224-01";
+import { MtkXFlash } from "./mtk/xflash.js?v=20261224-02";
+import { findBundledEmiForChip } from "./mtk/preloader-catalog.js?v=20261224-01";
 import { findCompatibleDa } from "./da/da-catalog.js?v=20261224-02";
 import {
   closeDevice,
@@ -172,8 +173,8 @@ function executeDaMarkup() {
           ${selected.loader.metadata.version === "V6" ? `
             <p class="safety-note">The selected DA is V6/XML. XML Stage 1/Stage 2 is not ported yet, so this loader cannot be executed by the XFlash engine.</p>
           ` : `
-            <p>Select the matching stock preloader from the same device firmware when the connection agent is BROM. It supplies DRAM EMI configuration for Stage 2.</p>
-            ${!autoDaResult?.xflash?.stage2Ready ? `<label for="preloader-file">Firmware Preloader folder (same firmware)</label><input id="preloader-file" type="file" webkitdirectory directory multiple>` : ""}
+            <p>MTKWeb first scans its bundled preloader catalog for an exact HW Code filename match and extracts EMI automatically. If no bundled match exists, you can optionally select the Preloader folder from the exact device firmware for MTKClient-style eMMC CID matching.</p>
+            ${!autoDaResult?.xflash?.stage2Ready ? `<label for="preloader-file">Optional firmware Preloader folder (same device/firmware)</label><input id="preloader-file" type="file" webkitdirectory directory multiple>` : ""}
           `}
           ${autoDaResult?.xflash?.stage1Ready ? `<div class="info-pair"><span>Stage 1</span><strong>Running</strong></div>` : ""}
           ${autoDaResult?.xflash?.stage2Ready ? `
@@ -587,6 +588,23 @@ async function runXflashDa() {
       addLog("Loaded " + preloaderCandidates.length + " firmware file(s) for MTKClient-style CID matching.");
     }
 
+    let bundledEmi = null;
+    try {
+      bundledEmi = await findBundledEmiForChip(autoDaResult.chip, message => {
+        autoDaState = message;
+        addLog(message);
+      });
+    } catch (error) {
+      if (!preloaderCandidates.length) throw error;
+      addLog("Bundled EMI lookup was not conclusive; falling back to selected firmware files: " + error.message);
+    }
+    if (bundledEmi) {
+      addLog("Using bundled EMI candidate " + bundledEmi.name +
+        " (v" + bundledEmi.version + "). Match basis: HW Code only; exact board/DRAM identity is not proven.");
+    } else if (!preloaderCandidates.length) {
+      throw new Error("No exact HW Code preloader match is bundled. Select the Preloader folder from this device's firmware so MTKClient-style eMMC CID matching can identify it.");
+    }
+
     if (!xflash.stage1Ready) {
       autoDaState = "Transferring DA Stage 1…";
       addLog(autoDaState);
@@ -595,7 +613,7 @@ async function runXflashDa() {
 
     autoDaState = "Initializing DA Stage 2…";
     addLog(autoDaState);
-    const result = await xflash.bootStage2({ preloaderCandidates });
+    const result = await xflash.bootStage2({ preloaderCandidates, emiData: bundledEmi?.data || null });
     autoDaResult.xflash = xflash;
     autoDaState = "DA Stage 2 ready. Storage: " + result.storage.flashType.toUpperCase() +
       ", capacity " + (result.storage.flashSize / 1073741824).toFixed(2) + " GiB.";

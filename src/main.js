@@ -1,4 +1,4 @@
-import { scanBundledDaFiles } from "./da/da-catalog.js";
+import { scanBundledDaFiles, downloadDaFile } from "./da/da-catalog.js";
 
 import {
   closeDevice,
@@ -108,13 +108,17 @@ function executeDaMarkup() {
   return `
     <article class="info-card" style="margin-top:16px">
       <h2>Universal MediaTek DA</h2>
-      <p>Scan the DA files bundled in this website. MTKWeb checks the local loaders folder and reports which files are available.</p>
+      <p>Load official MTKClient DA files directly from its public GitHub repository. Only the selected DA is downloaded into browser memory.</p>
       <div class="action-row">
-        <button id="scan-da-button" class="button button-primary" type="button">Scan bundled DA files</button>
+        <button id="scan-da-button" class="button button-primary" type="button">Check upstream DA files</button>
+        <select id="da-loader-select" aria-label="Select DA loader" disabled>
+          <option value="">Check files first</option>
+        </select>
+        <button id="download-da-button" class="button button-secondary" type="button" disabled>Download DA</button>
         <button id="execute-da-button" class="button button-secondary" type="button" disabled>Execute DA</button>
       </div>
-      <div id="da-file-status" class="safety-note" aria-live="polite">DA files have not been scanned yet.</div>
-      <p class="safety-note">This scan only checks whether files exist on the website. It does not identify chipset compatibility, upload a DA or send commands to the phone. Execute DA remains locked until the BROM and DA protocols are implemented.</p>
+      <div id="da-file-status" class="safety-note" aria-live="polite">Upstream DA files have not been checked yet.</div>
+      <p class="safety-note">Downloading only loads the binary into browser memory. Chip compatibility detection, BROM handshake, DA upload and execution are not implemented yet.</p>
     </article>
   `;
 }
@@ -336,29 +340,56 @@ function renderManager(view = "overview") {
 
   const scanDaButton = document.querySelector("#scan-da-button");
   const daFileStatus = document.querySelector("#da-file-status");
-  if (scanDaButton && daFileStatus) {
+  const daLoaderSelect = document.querySelector("#da-loader-select");
+  const downloadDaButton = document.querySelector("#download-da-button");
+  let downloadedDa = null;
+
+  if (scanDaButton && daFileStatus && daLoaderSelect && downloadDaButton) {
     scanDaButton.addEventListener("click", async () => {
       scanDaButton.disabled = true;
-      daFileStatus.textContent = "Checking bundled DA files…";
+      daLoaderSelect.disabled = true;
+      downloadDaButton.disabled = true;
+      daFileStatus.textContent = "Checking MTKClient GitHub files…";
       try {
         const results = await scanBundledDaFiles();
         const available = results.filter(item => item.available);
-        const missing = results.filter(item => !item.available);
-        daFileStatus.innerHTML = "";
-        const summary = document.createElement("p");
-        summary.textContent = available.length + " of " + results.length + " DA files found in ./loaders/.";
-        daFileStatus.append(summary);
-        for (const item of results) {
-          const line = document.createElement("div");
-          line.textContent = (item.available ? "✓ " : "✕ ") + item.name + (item.available ? " · " + item.sizeLabel : " · not found");
-          daFileStatus.append(line);
+        daLoaderSelect.replaceChildren(new Option("Choose a DA loader", ""));
+        for (const item of available) {
+          daLoaderSelect.add(new Option(item.name + " · " + item.sizeLabel, item.name));
         }
-        addLog("Bundled DA scan: " + available.length + "/" + results.length + " files found; " + missing.length + " missing.");
+        daLoaderSelect.disabled = available.length === 0;
+        daFileStatus.textContent = available.length + " of " + results.length + " upstream DA files found. Choose one to download.";
+        addLog("Upstream MTKClient DA scan: " + available.length + "/" + results.length + " files found.");
       } catch (error) {
         daFileStatus.textContent = "DA scan failed: " + error.message;
-        addLog("Bundled DA scan failed: " + error.message);
+        addLog("Upstream DA scan failed: " + error.message);
       } finally {
         scanDaButton.disabled = false;
+      }
+    });
+
+    daLoaderSelect.addEventListener("change", () => {
+      downloadedDa = null;
+      downloadDaButton.disabled = !daLoaderSelect.value;
+      daFileStatus.textContent = daLoaderSelect.value
+        ? "Selected " + daLoaderSelect.value + ". Download it into browser memory."
+        : "Choose a DA loader.";
+    });
+
+    downloadDaButton.addEventListener("click", async () => {
+      if (!daLoaderSelect.value) return;
+      downloadDaButton.disabled = true;
+      daFileStatus.textContent = "Downloading " + daLoaderSelect.value + "…";
+      try {
+        downloadedDa = await downloadDaFile(daLoaderSelect.value);
+        daFileStatus.textContent = "Downloaded " + downloadedDa.name + " (" + downloadedDa.bytes.byteLength.toLocaleString() + " bytes) into browser memory. Not executed.";
+        addLog("Downloaded upstream DA into browser memory: " + downloadedDa.name + " (" + downloadedDa.bytes.byteLength + " bytes).");
+      } catch (error) {
+        downloadedDa = null;
+        daFileStatus.textContent = "DA download failed: " + error.message;
+        addLog("Upstream DA download failed: " + error.message);
+      } finally {
+        downloadDaButton.disabled = false;
       }
     });
   }

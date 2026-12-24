@@ -381,7 +381,7 @@ export class MtkXFlash {
     await this.transport.write(frameHeader(parameters.byteLength));
     await this.transport.write(parameters);
     await this.sendFrame(bytes);
-    await this.expectStatus(0, "Stage 2 data transfer");
+    await this.expectStatus(0, "Stage 2 data transfer acceptance");
     if (options.timeoutMs !== 0) await delay(options.timeoutMs ?? 500);
     const status = await this.readStatus();
     if (status !== XFLASH_COMMANDS.SYNC_SIGNAL && status !== 0) {

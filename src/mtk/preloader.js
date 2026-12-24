@@ -1,0 +1,479 @@
+import { getChipConfig } from "./chip-database.js";
+
+const CMD = {
+  READ16: 0xd0,
+  READ32: 0xd1,
+  WRITE16: 0xd2,
+  WRITE32: 0xd4,
+  JUMP_DA: 0xd5,
+  SEND_DA: 0xd7,
+  GET_TARGET_CONFIG: 0xd8,
+  GET_ME_ID: 0xe1,
+  GET_SOC_ID: 0xe7,
+  GET_BL_VER: 0xfe,
+  GET_VERSION: 0xff,
+  GET_HW_SW_VER: 0xfc,
+  GET_HW_CODE: 0xfd,
+  READ16_A2: 0xa2
+};
+
+const u32be = value => {
+  const out = new Uint8Array(4);
+  new DataView(out.buffer).setUint32(0, value >>> 0, false);
+  return out;
+};
+
+const u16be = value => {
+  const out = new Uint8Array(2);
+  new DataView(out.buffer).setUint16(0, value & 0xffff, false);
+  return out;
+};
+
+const u16le = bytes => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint16(0, true);
+const u32beRead = bytes => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(0, false);
+
+function checksum16Xor(data) {
+  let checksum = 0;
+  for (let offset = 0; offset < data.length; offset += 2) {
+    const low = data[offset];
+    const high = offset + 1 < data.length ? data[offset + 1] : 0;
+    checksum ^= low | (high << 8);
+  }
+  return checksum & 0xffff;
+}
+
+function concatBytes(...parts) {
+  const size = parts.reduce((total, part) => total + part.length, 0);
+  const result = new Uint8Array(size);
+  let offset = 0;
+  for (const part of parts) {
+    result.set(part, offset);
+    offset += part.length;
+  }
+  return result;
+}
+
+function targetFlags(raw) {
+  return {
+    raw,
+    sbc: Boolean(raw & 0x001),
+    sla: Boolean(raw & 0x002),
+    daa: Boolean(raw & 0x004),
+    swjtag: Boolean(raw & 0x008),
+    epp: Boolean(raw & 0x010),
+    cert: Boolean(raw & 0x020),
+    memread: Boolean(raw & 0x040),
+    memwrite: Boolean(raw & 0x080),
+    cmdC8: Boolean(raw & 0x100)
+  };
+}
+
+export class MtkPreloader {
+  constructor(transport, options = {}) {
+    this.transport = transport;
+    this.options = options;
+    this.initialized = false;
+    this.info = null;
+  }
+
+  progress(message) {
+    this.options.onProgress?.(message);
+  }
+
+  async getTargetConfig() {
+    try {
+      const response = await this.transport.command(CMD.GET_TARGET_CONFIG, 6);
+      const view = new DataView(response.buffer, response.byteOffset, response.byteLength);
+      const raw = view.getUint32(0, false);
+      const status = view.getUint16(4, false);
+      if (status > 0xff) throw new Error("GET_TARGET_CONFIG status 0x" + status.toString(16));
+      return { available: true, ...targetFlags(raw), status };
+    } catch (error) {
+      return {
+        available: false,
+        sbc: false,
+        sla: false,
+        daa: false,
+        cert: false,
+        memread: false,
+        memwrite: false,
+        error: error.message
+      };
+    }
+  }
+
+  async getBootloaderVersion() {
+    await this.transport.write(new Uint8Array([CMD.GET_BL_VER]));
+    const response = await this.transport.readExact(1);
+    const value = response[0];
+    return { value, isBrom: value === CMD.GET_BL_VER };
+  }
+
+  async getBromVersion() {
+    await this.transport.write(new Uint8Array([CMD.GET_VERSION]));
+    const response = await this.transport.readExact(1);
+    return response[0];
+  }
+
+  async getHardwareVersions() {
+    const response = await this.transport.command(CMD.GET_HW_SW_VER, 8);
+    const view = new DataView(response.buffer, response.byteOffset, response.byteLength);
+    return {
+      hwSubCode: view.getUint16(0, false),
+      hwVersion: view.getUint16(2, false),
+      swVersion: view.getUint16(4, false),
+      reserved: view.getUint16(6, false)
+    };
+  }
+
+  async readA2(address, count = 1) {
+    await this.transport.echo(new Uint8Array([CMD.READ16_A2]));
+    await this.transport.echo(u32be(address));
+    await this.transport.echo(u32be(count));
+    return this.transport.readU16();
+  }
+
+  async readRegisters(address, count = 1, width = 32) {
+    if (!Number.isInteger(count) || count < 1 || count > 0x1000) {
+      throw new Error("Register read count is out of range.");
+    }
+    const command = width === 16 ? CMD.READ16 : CMD.READ32;
+    await this.transport.echo(new Uint8Array([command]));
+    await this.transport.echo(u32be(address));
+    await this.transport.echo(u32be(count));
+    const status = await this.transport.readU16();
+    if (status > 0xff) throw new Error("Register read rejected with status 0x" + status.toString(16));
+    const byteCount = count * (width / 8);
+    const data = await this.transport.readExact(byteCount);
+    const finalStatus = await this.transport.readU16();
+    if (finalStatus > 0xff) throw new Error("Register read completion status 0x" + finalStatus.toString(16));
+    const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    return Array.from({ length: count }, (_, index) =>
+      width === 16 ? view.getUint16(index * 2, false) : view.getUint32(index * 4, false)
+    );
+  }
+
+  async writeRegisters(address, values, width = 32) {
+    const list = Array.isArray(values) ? values : [values];
+    if (!list.length || list.length > 0x1000) throw new Error("Register write count is out of range.");
+    const command = width === 16 ? CMD.WRITE16 : CMD.WRITE32;
+    await this.transport.echo(new Uint8Array([command]));
+    await this.transport.echo(u32be(address));
+    await this.transport.echo(u32be(list.length));
+    const status = await this.transport.readU16();
+    if (status > 0xff || status > 3) throw new Error("Register write rejected with status 0x" + status.toString(16));
+    for (const value of list) {
+      await this.transport.echo(width === 16 ? u16be(value) : u32be(value));
+    }
+    const finalStatus = await this.transport.readU16();
+    if (finalStatus > 0xff) throw new Error("Register write completion status 0x" + finalStatus.toString(16));
+    return true;
+  }
+
+  async read16(address, count = 1) {
+    return this.readRegisters(address, count, 16);
+  }
+
+  async read32(address, count = 1) {
+    return this.readRegisters(address, count, 32);
+  }
+
+  async write16(address, values) {
+    return this.writeRegisters(address, values, 16);
+  }
+
+  async write32(address, values) {
+    return this.writeRegisters(address, values, 32);
+  }
+
+  async disableWatchdogTimer(chip) {
+    if (!chip?.supported || chip.has64bit) return false;
+    const hwCode = chip.hwCode;
+    const watchdog = chip.watchdog;
+    const watchdogValue = watchdog === 0x10212000 ? 0x22000000
+      : watchdog === 0x10007400 ? 0x22000000
+      : watchdog === 0xc0000000 ? 0x00002264
+      : watchdog === 0xa0030000 ? 0x00002200
+      : 0x22000064;
+
+    if ([0x2625, 0x2523, 0x7682, 0x7686, 0x5932].includes(hwCode)) {
+      await this.write16(0xa2050000, 0x2200);
+      return true;
+    }
+
+    if ([0x6575, 0x6577].includes(hwCode)) {
+      await this.write16(watchdog, watchdogValue & 0xffff);
+      return true;
+    }
+
+    if (hwCode === 0x6261) {
+      await this.write16(0xa0030000, 0x2200);
+      await this.write16(0x83070008, 0xabcd);
+      await this.write16(0x83070010, 0x0003);
+      const remap = await this.read32(0xa0510000);
+      await this.write32(0xa0510000, remap[0] | 2);
+      return true;
+    }
+
+    await this.write32(watchdog, watchdogValue);
+    if (hwCode === 0x6592) await this.write32(0x10000500, 0x22000000);
+    return true;
+  }
+
+  async getDeviceId(command) {
+    const boot = await this.getBootloaderVersion();
+    await this.transport.write(new Uint8Array([command]));
+    const echo = await this.transport.readExact(1);
+    if (echo[0] !== command) throw new Error("ID command echo mismatch.");
+    const length = await this.transport.readU32();
+    if (!length || length > 0x100) throw new Error("Invalid device ID length: " + length);
+    const data = await this.transport.readExact(length);
+    const statusBytes = await this.transport.readExact(2);
+    const status = u16le(statusBytes);
+    if (status !== 0) throw new Error("Device ID request failed with status 0x" + status.toString(16));
+    return { data, isBrom: boot.isBrom };
+  }
+
+  async getMeid() {
+    try {
+      const result = await this.getDeviceId(CMD.GET_ME_ID);
+      return result.data;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  async getSocId() {
+    try {
+      const result = await this.getDeviceId(CMD.GET_SOC_ID);
+      return result.data;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  async initIotMode(chip, versions) {
+    if (chip.hwCode !== 0x6261) return;
+    const RTC = 0xa0710000;
+    const PMU = 0xa0700000;
+    const GPIO = 0xa0020000;
+    const RGU = 0xa0030000;
+    if (versions.swVersion === 0x35c0 && versions.hwSubCode === 0x8000) {
+      await this.write16(RGU, 0x2200);
+      await this.write16(PMU + 0xa28, 0x8000);
+      await this.write16(PMU + 0xa24, 2);
+      return;
+    }
+    if (versions.hwSubCode !== 0x8000) return;
+    await this.write16(PMU + 0xa28, (await this.read16(PMU + 0xa28))[0] | 0x4000);
+    await this.write16(PMU + 0xa00, (await this.read16(PMU + 0xa00))[0] | 0x10);
+    await this.write16(RGU, 0x2200);
+    await this.write32(GPIO + 0x318, 0x2000);
+    await this.write32(GPIO + 0x14, 0x2000);
+    await this.write32(GPIO + 0xc58, 0x700000);
+    for (const value of [0x1a57, 0x2b68, 0x042e]) await this.write16(RTC + 0x4c, value);
+    await this.write16(RTC + 0x10, 0);
+    await this.write16(RTC + 0x08, 0);
+    await this.write16(RTC + 0x0c, 0);
+    await this.write16(RTC + 0x74, 1);
+    await this.write16(RTC + 0x50, 0xa357);
+    await this.write16(RTC + 0x54, 0x67d2);
+    await this.write16(RTC + 0x74, 1);
+    await this.write16(RTC + 0x68, 0x586a);
+    await this.write16(RTC + 0x74, 1);
+    await this.write16(RTC + 0x68, 0x9136);
+    await this.write16(RTC + 0x74, 1);
+    await this.write16(RTC, 0x430e);
+    await this.write16(RTC + 0x74, 1);
+  }
+
+  async initialize(options = {}) {
+    const skipWatchdog = options.skipWatchdog ?? this.options.skipWatchdog ?? false;
+    const readSocId = options.readSocId ?? this.options.readSocId ?? false;
+    this.progress("Reading MediaTek hardware code…");
+    await this.transport.echo(new Uint8Array([CMD.GET_HW_CODE]));
+    let hwCodeWord;
+    try {
+      hwCodeWord = await this.transport.readU32();
+    } catch (error) {
+      throw new Error("GET_HW_CODE failed: " + error.message);
+    }
+
+    let hwCode = (hwCodeWord >>> 16) & 0xffff;
+    let hwVersion = hwCodeWord & 0xffff;
+    let isIot = false;
+
+    if (!hwCode || hwCode === 0xffff) {
+      this.progress("Trying alternate IoT chip identification…");
+      hwVersion = await this.readA2(0x80000000);
+      hwCode = await this.readA2(0x80000008);
+      isIot = true;
+    }
+
+    const chip = getChipConfig(hwCode);
+    if (!chip.supported) {
+      chip.watchdog = null;
+      chip.daPayloadAddress = null;
+      chip.bromPayloadAddress = null;
+    }
+
+    this.progress("Initializing chipset profile…");
+    if (!skipWatchdog && chip.supported && !chip.has64bit) {
+      try {
+        await this.disableWatchdogTimer(chip);
+      } catch (error) {
+        chip.watchdogInitError = error.message;
+      }
+    }
+
+    this.progress("Reading target security configuration…");
+    const targetConfig = await this.getTargetConfig();
+    this.progress("Reading bootloader and BROM versions…");
+    const bootloader = await this.getBootloaderVersion();
+    const bromVersion = await this.getBromVersion();
+
+    let versions = { hwSubCode: 0, hwVersion, swVersion: 0, reserved: 0 };
+    if (!isIot && hwCode !== 0x6261) {
+      this.progress("Reading hardware subcode and software version…");
+      try {
+        versions = await this.getHardwareVersions();
+      } catch (error) {
+        versions.error = error.message;
+      }
+    }
+
+    chip.hwSubCode = versions.hwSubCode;
+    chip.reportedHwVersion = versions.hwVersion;
+    chip.hwVersion = versions.hwVersion || hwVersion;
+    chip.swVersion = versions.swVersion;
+    chip.isIot = isIot || chip.iot === true || hwCode === 0x6261;
+
+    let meid = null;
+    let socid = null;
+    if (!chip.isIot) {
+      this.progress("Reading MEID…");
+      meid = await this.getMeid();
+      if (meid && (readSocId || chip.socid_addr || chip.has64bit)) {
+        this.progress("Reading SoC ID…");
+        socid = await this.getSocId();
+      }
+    }
+
+    if (chip.isIot) await this.initIotMode(chip, versions);
+
+    this.info = {
+      chip,
+      targetConfig,
+      bootloaderVersion: bootloader.value,
+      bromVersion,
+      isBrom: bootloader.isBrom,
+      meid,
+      socid,
+      security: {
+        sbc: Boolean(targetConfig.sbc),
+        sla: Boolean(targetConfig.sla),
+        daa: Boolean(targetConfig.daa),
+        certificateRequired: Boolean(targetConfig.cert),
+        memoryReadAuth: Boolean(targetConfig.memread),
+        memoryWriteAuth: Boolean(targetConfig.memwrite),
+        requiresAuth: Boolean(targetConfig.sla || targetConfig.daa || targetConfig.sbc)
+      },
+      initialized: true
+    };
+    this.initialized = true;
+    this.progress("Preloader initialization completed.");
+    return this.info;
+  }
+
+  async resetToBrom(enabled = true, timeoutMs = 0) {
+    const chip = this.info?.chip;
+    if (!chip?.misc_lock) throw new Error("This chipset has no known USBDL/MISC lock register definition.");
+    const maxTimeout = 0x3fff;
+    let timeout = timeoutMs === 0 ? maxTimeout : Math.floor(timeoutMs / 1000);
+    timeout = (timeout << 2) & 0xfffc;
+    let usbdl = (timeout | 0x444c0000) >>> 0;
+    if (enabled) usbdl |= 1;
+    usbdl &= ~2;
+    const misc = chip.misc_lock;
+    await this.write32(misc, 0xad98);
+    await this.write32(misc + 8, 1);
+    await this.write32(misc, 0);
+    await this.write32(misc - 0x20, usbdl >>> 0);
+    return { address: misc - 0x20, value: usbdl >>> 0 };
+  }
+
+  prepareDaData(data, signatureLength, maxSize) {
+    const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+    if (!Number.isInteger(signatureLength) || signatureLength < 0 || signatureLength > bytes.length) {
+      throw new Error("Invalid DA signature length.");
+    }
+    const payload = bytes.subarray(0, bytes.length - signatureLength);
+    const signature = bytes.subarray(bytes.length - signatureLength);
+    const body = payload.subarray(0, maxSize);
+    let combined = concatBytes(body, signature);
+    if (combined.length & 1) combined = concatBytes(combined, new Uint8Array([0]));
+    return { data: combined, checksum: checksum16Xor(combined) };
+  }
+
+  async uploadData(data, expectedChecksum) {
+    let offset = 0;
+    const chunkSize = Math.max(1, this.transport.maxPacketSize);
+    while (offset < data.length) {
+      const end = Math.min(offset + chunkSize, data.length);
+      await this.transport.write(data.subarray(offset, end));
+      offset = end;
+      if (offset % 0x2000 === 0) await this.transport.write(new Uint8Array());
+    }
+    if (this.info?.chip.hwCode !== 0x2531) {
+      await this.transport.write(new Uint8Array());
+      await new Promise(resolve => setTimeout(resolve, 120));
+    }
+    const reply = await this.transport.readExact(4);
+    const view = new DataView(reply.buffer, reply.byteOffset, reply.byteLength);
+    const checksum = view.getUint16(0, false);
+    const status = view.getUint16(2, false);
+    if (checksum !== 0 && checksum !== expectedChecksum) {
+      throw new Error("DA upload checksum mismatch: device=0x" + checksum.toString(16) +
+        ", host=0x" + expectedChecksum.toString(16));
+    }
+    if (status > 0xff) throw new Error("DA upload failed with status 0x" + status.toString(16));
+    return { checksum, status, bytesSent: data.length };
+  }
+
+  async sendDa(address, size, signatureLength, data) {
+    if (!this.initialized) throw new Error("Preloader must be initialized before sending a DA.");
+    if (this.info.security.sla || this.info.security.daa) {
+      throw new Error("This device reports SLA/DAA protection. Provide the required authorized authentication material before DA transfer.");
+    }
+    if (!Number.isInteger(address) || address < 0 || address > 0xffffffff) throw new Error("Invalid DA load address.");
+    if (!Number.isInteger(size) || size <= 0) throw new Error("Invalid DA image size.");
+    const prepared = this.prepareDaData(data, signatureLength, size);
+    await this.transport.echo(new Uint8Array([CMD.SEND_DA]));
+    await this.transport.echo(u32be(address));
+    await this.transport.echo(u32be(prepared.data.length));
+    await this.transport.echo(u32be(signatureLength));
+    const status = await this.transport.readU16();
+    if (status === 0x1d0d) {
+      throw new Error("The boot ROM requested SLA authentication; DA transfer has stopped.");
+    }
+    if (status > 0xff) throw new Error("SEND_DA rejected with status 0x" + status.toString(16));
+    return this.uploadData(prepared.data, prepared.checksum);
+  }
+
+  async jumpDa(address) {
+    if (!this.initialized) throw new Error("Preloader must be initialized before jumping to a DA.");
+    await this.transport.echo(new Uint8Array([CMD.JUMP_DA]));
+    await this.transport.write(u32be(address));
+    const returnedAddress = await this.transport.readU32();
+    const status = await this.transport.readU16();
+    if (returnedAddress !== (address >>> 0)) {
+      throw new Error("JUMP_DA returned address 0x" + returnedAddress.toString(16) +
+        ", expected 0x" + address.toString(16) + ".");
+    }
+    if (status !== 0) throw new Error("JUMP_DA failed with status 0x" + status.toString(16));
+    await new Promise(resolve => setTimeout(resolve, 100));
+    return true;
+  }
+}
+
+export { CMD as MTK_PRELOADER_COMMANDS };

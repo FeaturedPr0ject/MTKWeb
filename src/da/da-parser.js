@@ -47,15 +47,15 @@ export function parseDaFile(buffer, name = "DA", totalSize = buffer.byteLength) 
       hwSubCode: u16(view, offset + 4),
       hwVersion: u16(view, offset + 6),
       swVersion: oldFormat ? 0 : u16(view, offset + 8),
-      pageSize: u16(view, offset + (oldFormat ? 10 : 12)),
-      entryRegionIndex: u16(view, offset + (oldFormat ? 14 : 16)),
-      regionCount: u16(view, offset + (oldFormat ? 16 : 18)),
+      pageSize: u16(view, offset + (oldFormat ? 8 : 12)),
+      entryRegionIndex: u16(view, offset + (oldFormat ? 12 : 16)),
+      regionCount: u16(view, offset + (oldFormat ? 14 : 18)),
       regions: []
     };
 
     if (entry.regionCount > MAX_REGIONS) throw new Error("Unreasonable DA region count.");
     for (let regionIndex = 0; regionIndex < entry.regionCount; regionIndex++) {
-      const regionOffset = offset + (oldFormat ? 18 : 20) + regionIndex * 20;
+      const regionOffset = offset + (oldFormat ? 16 : 20) + regionIndex * 20;
       if (regionOffset + 20 > offset + stride || regionOffset + 20 > view.byteLength) {
         throw new Error("DA region table is truncated.");
       }
@@ -66,9 +66,15 @@ export function parseDaFile(buffer, name = "DA", totalSize = buffer.byteLength) 
         startOffset: u32(view, regionOffset + 12),
         signatureLength: u32(view, regionOffset + 16)
       };
-      if (region.bufferOffset > totalSize ||
-          region.length > totalSize - region.bufferOffset) {
-        throw new Error("DA region points outside the file.");
+      if (region.length > 0 &&
+          (region.bufferOffset >= totalSize ||
+           region.length > totalSize - region.bufferOffset)) {
+        throw new Error(
+          "DA entry " + index + ", region " + regionIndex +
+          " points outside the file (offset 0x" + region.bufferOffset.toString(16) +
+          ", length 0x" + region.length.toString(16) +
+          ", file size 0x" + totalSize.toString(16) + ")."
+        );
       }
       entry.regions.push(region);
     }

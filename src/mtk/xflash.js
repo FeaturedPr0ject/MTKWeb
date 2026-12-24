@@ -707,9 +707,6 @@ export class MtkXFlash {
     if (this.chip.security?.configurationKnown === false) {
       throw new Error("Target security configuration could not be read. Write is blocked until device security requirements are known.");
     }
-    if (this.chip.security?.configurationKnown === false) {
-      throw new Error("Target security configuration could not be read. Erase is blocked until device security requirements are known.");
-    }
     if (this.chip.security?.memoryWriteAuth) {
       throw new Error("The device reports memory-write authorization is required.");
     }
@@ -753,6 +750,9 @@ export class MtkXFlash {
   async eraseFlash(options = {}) {
     this.requireStage2();
     if (options.confirmed !== true) throw new Error("Flash erasure requires explicit confirmation.");
+    if (this.chip.security?.configurationKnown === false) {
+      throw new Error("Target security configuration could not be read. Erase is blocked until device security requirements are known.");
+    }
     if (this.chip.security?.memoryWriteAuth) {
       throw new Error("The device reports memory-write authorization is required.");
     }

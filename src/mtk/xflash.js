@@ -1,3 +1,5 @@
+import { readGpt } from "./gpt.js";
+
 const MAGIC = 0xfeeeeeef;
 const DATA_TYPE_PROTOCOL_FLOW = 1;
 
@@ -414,6 +416,22 @@ export class MtkXFlash {
     this.progress("DA Stage 2 booted. Querying storage devices…");
     this.storage = await this.getStorageInfo();
     this.packetLength = await this.getPacketLength();
+    if (["emmc", "ufs"].includes(this.storage.flashType)) {
+      try {
+        const blockSize = this.storage.flashType === "ufs"
+          ? (this.storage.ufs.blockSize || 512)
+          : (this.storage.emmc.blockSize || 512);
+        this.storage.gpt = await readGpt(
+          range => this.readFlash(range),
+          { blockSize, partition: "user" }
+        );
+        this.progress("GPT loaded: " + this.storage.gpt.partitions.length + " partitions.");
+      } catch (error) {
+        this.storage.gpt = null;
+        this.storage.gptError = error.message;
+        this.progress("GPT unavailable: " + error.message);
+      }
+    }
     return {
       connectionAgent: this.connectionAgent,
       stage2Address: this.stage2Address,

@@ -96,8 +96,8 @@ function overviewMarkup() {
         <h2>Connection</h2>
         <div class="info-pair"><span>USB mode</span><strong>${escapeHTML(info.mode)}</strong></div>
         <div class="info-pair"><span>USB interface</span><strong>${info.configurations.length} configuration(s)</strong></div>
-        <div class="info-pair"><span>BROM handshake</span><strong>Pending implementation</strong></div>
-        <div class="info-pair"><span>DA status</span><strong>Not uploaded</strong></div>
+        <div class="info-pair"><span>BROM handshake</span><strong>${escapeHTML(autoDaResult ? "Successful" : autoDaState)}</strong></div>
+        <div class="info-pair"><span>DA status</span><strong>${escapeHTML(autoDaResult ? "Compatible entry selected · not executed" : "Not started")}</strong></div>
       </article>
     </div>
     <div class="placeholder-card" style="margin-top:16px">

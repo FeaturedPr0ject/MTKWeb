@@ -85,7 +85,7 @@ export async function findCompatibleDa(chip, onProgress = () => {}) {
   for (const loader of parsed) {
     for (const entry of loader.metadata.entries) {
       if (entry.hwCode !== chip.hwCode) continue;
-      if (entry.hwSubCode !== chip.hwSubCode && chip.hwSubCode !== 0) continue;
+      if (entry.hwSubCode !== chip.hwSubCode && entry.hwSubCode !== 0 && chip.hwSubCode !== 0) continue;
       if (entry.hwVersion > effectiveHwVersion && effectiveHwVersion !== 0) continue;
       if (entry.swVersion > chip.swVersion && chip.swVersion !== 0) continue;
       candidates.push({ loader, entry });

@@ -1,0 +1,25 @@
+name: Validate MTKWeb JavaScript
+
+on:
+  push:
+    branches:
+      - webusb
+  pull_request:
+    branches:
+      - webusb
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm test
+      - name: Check JavaScript syntax
+        shell: bash
+        run: |
+          while IFS= read -r file; do
+            node --check "$file"
+          done < <(find src -type f -name '*.js' -print)

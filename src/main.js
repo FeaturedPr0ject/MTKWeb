@@ -1,7 +1,7 @@
 import { MtkPreloader } from "./mtk/preloader.js";
 import { MtkCrasher } from "./mtk/crasher.js";
 import { MtkXFlash, extractEmiFromPreloader } from "./mtk/xflash.js";
-import { findCompatibleDa } from "./da/da-catalog.js";
+import { findCompatibleDa } from "./da/da-catalog.js?v=20261224-02";
 import {
   closeDevice,
   isWebUsbSupported,

@@ -120,12 +120,20 @@ function executeDaMarkup() {
         <div class="info-pair"><span>HW SubCode</span><strong>0x${chip.hwSubCode.toString(16).toUpperCase()}</strong></div>
         <div class="info-pair"><span>SW Version</span><strong>0x${chip.swVersion.toString(16).toUpperCase()}</strong></div>
       ` : ""}
-      ${selected ? `
-        <div class="info-pair"><span>Selected DA</span><strong>${escapeHTML(selected.loader.name)}</strong></div>
-        <div class="info-pair"><span>DA entry</span><strong>#${selected.entry.index}</strong></div>
-        <div class="info-pair"><span>Matching entries</span><strong>${selected.candidateCount}</strong></div>
-      ` : ""}
-      <p class="safety-note">This build performs BROM synchronization, chip identification and DA selection only. DA upload and execution are not implemented; no DA bytes are sent to the phone.</p>
+      \${chip?.targetConfig ? \`
+        <div class="info-pair"><span>Bootloader version</span><strong>\${chip.bootloaderVersion ?? "Unavailable"}</strong></div>
+        <div class="info-pair"><span>BROM version</span><strong>\${chip.bromVersion ?? "Unavailable"}</strong></div>
+        <div class="info-pair"><span>SBC</span><strong>\${chip.targetConfig.sbc === undefined ? "Unknown" : chip.targetConfig.sbc ? "Enabled" : "Disabled"}</strong></div>
+        <div class="info-pair"><span>SLA</span><strong>\${chip.targetConfig.sla === undefined ? "Unknown" : chip.targetConfig.sla ? "Enabled" : "Disabled"}</strong></div>
+        <div class="info-pair"><span>DAA</span><strong>\${chip.targetConfig.daa === undefined ? "Unknown" : chip.targetConfig.daa ? "Enabled" : "Disabled"}</strong></div>
+        <div class="info-pair"><span>Memory read / write</span><strong>\${chip.targetConfig.memread === undefined ? "Unknown" : (chip.targetConfig.memread ? "Read " : "No read ") + (chip.targetConfig.memwrite ? "/ Write" : "/ No write")}</strong></div>
+      \` : ""}
+      \${selected ? \`
+        <div class="info-pair"><span>Selected DA</span><strong>\${escapeHTML(selected.loader.name)}</strong></div>
+        <div class="info-pair"><span>DA entry</span><strong>#\${selected.entry.index}</strong></div>
+        <div class="info-pair"><span>Matching entries</span><strong>\${selected.candidateCount}</strong></div>
+      \` : ""}
+      <p class="safety-note">BROM sync, basic chip identifiers, target security flags and DA selection are implemented as a partial port. DA upload, jump, flash read/write and erase are not yet connected.</p>
     </article>
   `;
 }

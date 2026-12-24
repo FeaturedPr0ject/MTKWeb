@@ -310,7 +310,8 @@ export class MtkXFlash {
     if (!preloader?.initialized || !preloader.info?.chip) {
       throw new Error("Preloader must be initialized before DA Stage 1.");
     }
-    if (preloader.info.chip.damode !== "XFLASH" && preloader.info.chip.damode !== 5) {
+    const effectiveDaMode = preloader.info.chip.effectiveDaMode || preloader.info.chip.damode;
+    if (effectiveDaMode !== "XFLASH" && effectiveDaMode !== 5) {
       throw new Error("This Stage 1 implementation is for XFlash DA profiles only.");
     }
     const entry = selection?.entry;
@@ -666,6 +667,9 @@ export class MtkXFlash {
       throw new Error("Read range exceeds the selected storage area.");
     }
     if (length > 0x8000000) throw new Error("Single read is limited to 128 MiB in this browser build.");
+    if (this.chip.security?.configurationKnown === false) {
+      throw new Error("Target security configuration could not be read. Read is blocked until device security requirements are known.");
+    }
     if (this.chip.security?.memoryReadAuth) {
       throw new Error("The device reports memory-read authorization is required. Supply authorized authentication before reading.");
     }
@@ -700,6 +704,12 @@ export class MtkXFlash {
   async writeFlash(options = {}) {
     this.requireStage2();
     if (options.confirmed !== true) throw new Error("Flash writes require explicit confirmation.");
+    if (this.chip.security?.configurationKnown === false) {
+      throw new Error("Target security configuration could not be read. Write is blocked until device security requirements are known.");
+    }
+    if (this.chip.security?.configurationKnown === false) {
+      throw new Error("Target security configuration could not be read. Erase is blocked until device security requirements are known.");
+    }
     if (this.chip.security?.memoryWriteAuth) {
       throw new Error("The device reports memory-write authorization is required.");
     }

@@ -214,7 +214,7 @@ export async function findBundledEmiByCid(cidValue, onProgress = () => {}) {
   if (cid.byteLength < 8) throw new Error("eMMC CID is too short for Preloader matching.");
   const cidPrefix = cid.subarray(0, 8);
   const files = await listPreloaders();
-  const candidates = files.filter(item => item.size > 8192);
+  const candidates = files.filter(item => item.size > 8192 || item.size === 0);
   if (!candidates.length) throw new Error("No full Preloader images are available in the GitHub catalog for eMMC CID matching.");
   onProgress("Scanning " + candidates.length + " full GitHub Preloader image(s) for eMMC CID…");
   const matches = [];

@@ -1,5 +1,6 @@
 import { MtkPreloader } from "./mtk/preloader.js";
 import { MtkCrasher } from "./mtk/crasher.js";
+import { MtkXFlash, extractEmiFromPreloader } from "./mtk/xflash.js";
 import { findCompatibleDa } from "./da/da-catalog.js";
 import {
   closeDevice,
@@ -140,39 +141,109 @@ function executeDaMarkup() {
         <button id="crash-to-brom-button" class="button button-primary" type="button">Try MTKClient crash modes</button>
       ` : ""}
       ${chip?.isBrom ? `<p class="safety-note">BROM mode confirmed by GET_BL_VER.</p>` : ""}
-      <p class="safety-note">Preloader initialization, chip profile, register access, SEND_DA and JUMP_DA are ported as protocol functions. DA Stage 2 and storage commands are still being integrated.</p>
+      ${chip?.damode === "XFLASH" && selected ? `
+        <div class="info-card" style="margin-top:14px">
+          <h3>XFlash DA loader</h3>
+          <p>Select the matching stock preloader from the same device firmware when the connection agent is BROM. It supplies DRAM EMI configuration for Stage 2.</p>
+          <input id="preloader-file" type="file" accept=".bin,.img">
+          <button id="xflash-load-da-button" class="button button-primary" type="button">${autoDaResult?.xflash?.stage1Ready ? "Continue to DA Stage 2" : "Send DA Stage 1 and start Stage 2"}</button>
+          ${autoDaResult?.xflash?.stage1Ready ? `<div class="info-pair"><span>Stage 1</span><strong>Running</strong></div>` : ""}
+          ${autoDaResult?.xflash?.stage2Ready ? `
+            <div class="info-pair"><span>Stage 2</span><strong>Ready</strong></div>
+            <div class="info-pair"><span>Storage</span><strong>${escapeHTML(autoDaResult.xflash.storage.flashType.toUpperCase())}</strong></div>
+            <div class="info-pair"><span>Capacity</span><strong>${(autoDaResult.xflash.storage.flashSize / 1073741824).toFixed(2)} GiB</strong></div>
+            <div class="info-pair"><span>Write packet</span><strong>${autoDaResult.xflash.packetLength.write} bytes</strong></div>
+            <div class="info-pair"><span>Read packet</span><strong>${autoDaResult.xflash.packetLength.read} bytes</strong></div>
+          ` : ""}
+        </div>
+      ` : ""}
+      <p class="safety-note">Flash operations are available only after a verified XFlash Stage 2 session. Legacy and XML DA modes are handled separately.</p>
     </article>
   `;
 }
 
+function xflashOperationMarkup(view) {
+  const xflash = autoDaResult?.xflash;
+  if (!xflash?.stage2Ready) {
+    return `
+      <div class="placeholder-card">
+        <h2>DA Stage 2 required</h2>
+        <p>Connect in BROM, initialize the matching DA, and finish Stage 2 before using flash commands.</p>
+      </div>`;
+  }
+
+  const partitions = xflash.storage.flashType === "emmc"
+    ? ["user", "boot1", "boot2", "gp1", "gp2", "gp3", "gp4", "rpmb"]
+    : xflash.storage.flashType === "ufs"
+      ? ["user", "boot1", "boot2", "rpmb", "lu0", "lu1", "lu2", "lu3"]
+      : ["user"];
+  const partitionOptions = partitions.map(name =>
+    `<option value="${name}">${name.toUpperCase()}</option>`
+  ).join("");
+  const partitionSelect = `
+    <label for="xflash-partition">Storage area</label>
+    <select id="xflash-partition">${partitionOptions}</select>`;
+  const addressInput = `
+    <label for="xflash-address">Start address (bytes)</label>
+    <input id="xflash-address" type="number" min="0" step="512" value="0">`;
+
+  if (view === "read") {
+    return `
+      <article class="info-card">
+        <h2>Read flash</h2>
+        <p>Read a raw range from the selected storage area. The result is downloaded as a BIN file.</p>
+        ${partitionSelect}
+        ${addressInput}
+        <label for="xflash-read-length">Length (bytes)</label>
+        <input id="xflash-read-length" type="number" min="512" step="512" value="1048576">
+        <button id="xflash-read-button" class="button button-primary" type="button">Read range</button>
+      </article>`;
+  }
+
+  if (view === "write") {
+    return `
+      <article class="info-card">
+        <h2>Write flash</h2>
+        <p>Writes the selected BIN file at the chosen byte address. The file is padded to a 512-byte boundary when needed.</p>
+        ${partitionSelect}
+        ${addressInput}
+        <label for="xflash-write-file">Image file</label>
+        <input id="xflash-write-file" type="file">
+        <label class="check-row"><input id="xflash-write-confirm" type="checkbox"> I have selected the correct storage area and image.</label>
+        <button id="xflash-write-button" class="button button-primary" type="button">Write image</button>
+      </article>`;
+  }
+
+  return `
+    <article class="info-card">
+      <h2>Erase / Format</h2>
+      <p>Erasing permanently destroys the selected byte range. Use a range whose start and length are aligned to 512 bytes.</p>
+      ${partitionSelect}
+      ${addressInput}
+      <label for="xflash-erase-length">Length (bytes)</label>
+      <input id="xflash-erase-length" type="number" min="512" step="512" value="1048576">
+      <label class="check-row"><input id="xflash-erase-confirm" type="checkbox"> I understand this permanently erases the selected range.</label>
+      <button id="xflash-erase-button" class="button button-primary" type="button">Erase range</button>
+    </article>`;
+}
+
 function featureMarkup(view) {
+  if (["read", "write", "erase"].includes(view)) return xflashOperationMarkup(view);
   const sections = {
     read: {
       title: "Read flash",
-      intro: "MTK GUI-style read tools. Partition discovery and DA communication are not connected yet.",
-      cards: [
-        ["Read selected partitions", "Choose GPT partitions and export their contents."],
-        ["Read full flash", "Dump the user storage area to a local file."],
-        ["Read boot regions", "Read Boot1, Boot2 or RPMB where supported."]
-      ]
+      intro: "Read raw ranges from supported storage devices.",
+      cards: []
     },
     write: {
       title: "Write flash",
-      intro: "Write operations can overwrite device data. They stay disabled until the transport, DA and storage layers are validated.",
-      cards: [
-        ["Write selected partitions", "Choose image files for individual GPT partitions."],
-        ["Write full flash", "Write a complete storage image."],
-        ["Write boot regions", "Write Boot1 or Boot2 images."]
-      ]
+      intro: "Write raw ranges to supported storage devices.",
+      cards: []
     },
     erase: {
       title: "Erase",
-      intro: "Erase is destructive. No erase command is sent by this preview.",
-      cards: [
-        ["Erase selected partitions", "Select GPT partitions to erase."],
-        ["Erase Boot1 / Boot2", "Erase supported boot storage regions."],
-        ["Erase RPMB", "RPMB operations require additional device-specific handling."]
-      ]
+      intro: "Erase raw ranges from supported storage devices.",
+      cards: []
     },
     tools: {
       title: "Tools",
@@ -185,7 +256,6 @@ function featureMarkup(view) {
       ]
     }
   };
-  const section = sections[view];
   if (view === "tools") return executeDaMarkup() + `
     <div class="placeholder-card" style="margin-top:16px">
       <h2>Other tools</h2>

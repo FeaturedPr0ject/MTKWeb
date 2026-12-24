@@ -425,6 +425,9 @@ export class MtkXFlash {
 
   async getDeviceControlData(command, label) {
     const response = await this.sendDeviceControl(command);
+    if (!response.byteLength) {
+      throw new Error(label + " is not supported by this DA or storage device.");
+    }
     const status = await this.readStatus();
     if (status !== 0) {
       throw new Error(label + " failed with status 0x" + status.toString(16));
@@ -525,7 +528,7 @@ export class MtkXFlash {
   async getUfsInfo() {
     try {
       const data = await this.getDeviceControlData(XFLASH_COMMANDS.GET_UFS_INFO, "GET_UFS_INFO");
-      if (data.byteLength < 42) throw new Error("UFS information is truncated.");
+      if (data.byteLength < 74) throw new Error("UFS information is truncated.");
       let offset = 0;
       const type = readU32le(data, offset); offset += 4;
       const blockSize = readU32le(data, offset); offset += 4;
@@ -636,6 +639,7 @@ export class MtkXFlash {
     const resolved = this.resolveStorage(partition, options.length);
     const length = resolved.length;
     if (!length || address + length > resolved.capacity) throw new Error("Read range exceeds the selected storage area.");
+    if (length > 0x8000000) throw new Error("Single read is limited to 128 MiB in this browser build.");
     if (this.chip.security?.memoryReadAuth) {
       throw new Error("The device reports memory-read authorization is required. Supply authorized authentication before reading.");
     }
@@ -683,6 +687,7 @@ export class MtkXFlash {
     }
     const resolved = this.resolveStorage(partition, length);
     const paddedLength = Math.ceil(length / 512) * 512;
+    if (paddedLength > 0x8000000) throw new Error("Single write is limited to 128 MiB in this browser build.");
     if (address + paddedLength > resolved.capacity) throw new Error("Padded write range exceeds the selected storage area.");
     const padded = new Uint8Array(paddedLength);
     padded.set(source.subarray(0, length));

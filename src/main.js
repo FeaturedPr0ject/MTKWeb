@@ -1,6 +1,4 @@
 import { findCompatibleDa } from "./da/da-catalog.js";
-import { formatDaEntry } from "./da/da-parser.js";
-
 import {
   closeDevice,
   isWebUsbSupported,
@@ -238,77 +236,7 @@ function renderManager(view = "overview") {
     button.setAttribute("aria-current", button.dataset.view === view ? "page" : "false");
   });
 
-  const scanDaButton = document.querySelector("#scan-da-button");
-  const daFileStatus = document.querySelector("#da-file-status");
-  const daLoaderSelect = document.querySelector("#da-loader-select");
-  const downloadDaButton = document.querySelector("#download-da-button");
-  const daMetadataOutput = document.querySelector("#da-metadata-output");
-  let loadedDa = null;
 
-  if (scanDaButton && daFileStatus && daLoaderSelect && downloadDaButton && daMetadataOutput) {
-    scanDaButton.addEventListener("click", async () => {
-      scanDaButton.disabled = true;
-      daLoaderSelect.disabled = true;
-      downloadDaButton.disabled = true;
-      daFileStatus.textContent = "Scanning files in ./loaders/…";
-      daMetadataOutput.textContent = "Scanning…";
-      try {
-        const results = await scanBundledDaFiles();
-        const available = results.filter(item => item.available);
-        daLoaderSelect.replaceChildren(new Option("Choose a DA loader", ""));
-        for (const item of available) daLoaderSelect.add(new Option(item.name + " · " + item.sizeLabel, item.name));
-        daLoaderSelect.disabled = available.length === 0;
-        daFileStatus.textContent = available.length + " of " + results.length + " bundled DA files found."; 
-        daMetadataOutput.textContent = available.map(item => item.name + " · " + item.sizeLabel).join("\n") || "No DA files found.";
-        addLog("Bundled DA scan: " + available.length + "/" + results.length + " files found.");
-      } catch (error) {
-        daFileStatus.textContent = "DA scan failed: " + error.message;
-        daMetadataOutput.textContent = error.stack || error.message;
-        addLog("Bundled DA scan failed: " + error.message);
-      } finally { scanDaButton.disabled = false; }
-    });
-
-    daLoaderSelect.addEventListener("change", () => {
-      loadedDa = null;
-      downloadDaButton.disabled = !daLoaderSelect.value;
-      daMetadataOutput.textContent = daLoaderSelect.value ? "Selected " + daLoaderSelect.value + ". Load it to parse the DA header." : "No DA selected.";
-      daFileStatus.textContent = daLoaderSelect.value ? "Ready to load selected DA." : "Choose a DA loader.";
-    });
-
-    downloadDaButton.addEventListener("click", async () => {
-      if (!daLoaderSelect.value) return;
-      downloadDaButton.disabled = true;
-      daFileStatus.textContent = "Loading " + daLoaderSelect.value + " from ./loaders/…";
-      daMetadataOutput.textContent = "Downloading and parsing…";
-      try {
-        loadedDa = await downloadDaFile(daLoaderSelect.value);
-        const lines = ["File: " + loadedDa.name, "Size: " + loadedDa.metadata.size.toLocaleString() + " bytes", "Format: " + loadedDa.metadata.format, "DA family: " + loadedDa.metadata.version, "Entries: " + loadedDa.metadata.entries.length, ""];
-        for (const entry of loadedDa.metadata.entries) {
-          lines.push("#" + entry.index + "  " + formatDaEntry(entry));
-          for (let i = 0; i < entry.regions.length; i++) {
-            const region = entry.regions[i];
-            lines.push("  Region " + i + ": file+0x" + region.bufferOffset.toString(16) + ", len=0x" + region.length.toString(16) + ", addr=0x" + region.startAddress.toString(16) + ", sig=0x" + region.signatureLength.toString(16));
-          }
-        }
-        daMetadataOutput.textContent = lines.join("\n");
-        daFileStatus.textContent = "Parsed " + loadedDa.metadata.entries.length + " DA entries. Binary is in browser memory; nothing was sent to the phone.";
-        addLog("Parsed bundled DA: " + loadedDa.name + " (" + loadedDa.bytes.byteLength + " bytes, " + loadedDa.metadata.entries.length + " entries).");
-      } catch (error) {
-        loadedDa = null;
-        daFileStatus.textContent = "DA load/parse failed: " + error.message;
-        daMetadataOutput.textContent = error.stack || error.message;
-        addLog("Bundled DA load/parse failed: " + error.message);
-      } finally { downloadDaButton.disabled = false; }
-    });
-  }
-  const monitorButton = document.querySelector("#brom-monitor-toggle");
-  if (monitorButton) {
-    monitorButton.addEventListener("click", async () => {
-      if (keepBromEnabled) stopBromMonitor();
-      else await startBromMonitor();
-      renderManager("tools");
-    });
-  }
 }
 
 async function autoInitializeBrom(device) {

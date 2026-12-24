@@ -463,6 +463,143 @@ async function runMtkCrasher() {
   if (!managerView.hidden) renderManager("tools");
 }
 
+async function runXflashDa() {
+  const button = document.querySelector("#xflash-load-da-button");
+  if (button) button.disabled = true;
+  try {
+    if (!autoDaResult?.preloader || !autoDaResult?.selection) {
+      throw new Error("Preloader initialization and a compatible DA selection are required.");
+    }
+    let xflash = autoDaResult.xflash;
+    if (!xflash || xflash.transport !== autoDaResult.preloader.transport) {
+      xflash = new MtkXFlash(autoDaResult.preloader.transport, {
+        chip: autoDaResult.chip,
+        onProgress: message => {
+          autoDaState = message;
+          addLog(message);
+        }
+      });
+      autoDaResult.xflash = xflash;
+    }
+
+    let emiData = null;
+    const preloaderFile = document.querySelector("#preloader-file")?.files?.[0];
+    if (preloaderFile) {
+      autoDaState = "Reading matching preloader and extracting EMI…";
+      addLog(autoDaState);
+      const preloaderBytes = new Uint8Array(await preloaderFile.arrayBuffer());
+      const extracted = extractEmiFromPreloader(preloaderBytes, autoDaResult.chip.damode);
+      emiData = extracted.data;
+      addLog("Extracted EMI version " + extracted.version + " (" + emiData.byteLength + " bytes).");
+    }
+
+    if (!xflash.stage1Ready) {
+      autoDaState = "Transferring DA Stage 1…";
+      addLog(autoDaState);
+      await xflash.uploadStage1(autoDaResult.preloader, autoDaResult.selection);
+    }
+
+    autoDaState = "Initializing DA Stage 2…";
+    addLog(autoDaState);
+    const result = await xflash.bootStage2({ emiData });
+    autoDaResult.xflash = xflash;
+    autoDaState = "DA Stage 2 ready. Storage: " + result.storage.flashType.toUpperCase() +
+      ", capacity " + (result.storage.flashSize / 1073741824).toFixed(2) + " GiB.";
+    addLog(autoDaState);
+    showToast("XFlash DA Stage 2 is ready.");
+  } catch (error) {
+    autoDaState = "XFlash initialization: " + error.message;
+    addLog(autoDaState);
+    showToast(error.message);
+  }
+  if (!managerView.hidden) renderManager("tools");
+}
+
+function getXflashSession() {
+  const xflash = autoDaResult?.xflash;
+  if (!xflash?.stage2Ready) throw new Error("XFlash DA Stage 2 is not ready.");
+  return xflash;
+}
+
+function getXflashPartitionAndAddress() {
+  const partition = document.querySelector("#xflash-partition")?.value || "user";
+  const address = Number(document.querySelector("#xflash-address")?.value ?? 0);
+  if (!Number.isSafeInteger(address) || address < 0) {
+    throw new Error("Enter a valid non-negative byte address.");
+  }
+  return { partition, address };
+}
+
+async function runXflashRead() {
+  const button = document.querySelector("#xflash-read-button");
+  if (button) button.disabled = true;
+  try {
+    const xflash = getXflashSession();
+    const { partition, address } = getXflashPartitionAndAddress();
+    const length = Number(document.querySelector("#xflash-read-length")?.value);
+    if (!Number.isSafeInteger(length) || length <= 0) throw new Error("Enter a valid read length.");
+    addLog("Reading " + length + " bytes from " + partition + " at 0x" + address.toString(16) + ".");
+    const data = await xflash.readFlash({ partition, address, length });
+    const blob = new Blob([data], { type: "application/octet-stream" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "mtk-" + partition + "-0x" + address.toString(16) + ".bin";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    addLog("Read completed: " + data.byteLength + " bytes.");
+    showToast("Flash read completed.");
+  } catch (error) {
+    addLog("Read failed: " + error.message);
+    showToast(error.message);
+  }
+  if (!managerView.hidden) renderManager("read");
+}
+
+async function runXflashWrite() {
+  const button = document.querySelector("#xflash-write-button");
+  if (button) button.disabled = true;
+  try {
+    const xflash = getXflashSession();
+    const { partition, address } = getXflashPartitionAndAddress();
+    const confirmed = document.querySelector("#xflash-write-confirm")?.checked === true;
+    const file = document.querySelector("#xflash-write-file")?.files?.[0];
+    if (!file) throw new Error("Choose an image file first.");
+    if (!confirmed) throw new Error("Confirm that the selected image and storage area are correct.");
+    const data = new Uint8Array(await file.arrayBuffer());
+    addLog("Writing " + data.byteLength + " bytes from " + file.name + " to " + partition + ".");
+    const result = await xflash.writeFlash({ partition, address, data, confirmed: true });
+    addLog("Write completed: " + result.bytesWritten + " bytes.");
+    showToast("Flash write completed.");
+  } catch (error) {
+    addLog("Write failed: " + error.message);
+    showToast(error.message);
+  }
+  if (!managerView.hidden) renderManager("write");
+}
+
+async function runXflashErase() {
+  const button = document.querySelector("#xflash-erase-button");
+  if (button) button.disabled = true;
+  try {
+    const xflash = getXflashSession();
+    const { partition, address } = getXflashPartitionAndAddress();
+    const length = Number(document.querySelector("#xflash-erase-length")?.value);
+    const confirmed = document.querySelector("#xflash-erase-confirm")?.checked === true;
+    if (!confirmed) throw new Error("Confirm that you understand the selected range will be erased.");
+    addLog("Erasing " + length + " bytes from " + partition + " at 0x" + address.toString(16) + ".");
+    const result = await xflash.eraseFlash({ partition, address, length, confirmed: true });
+    addLog("Erase completed: " + result.bytesErased + " bytes.");
+    showToast("Flash erase completed.");
+  } catch (error) {
+    addLog("Erase failed: " + error.message);
+    showToast(error.message);
+  }
+  if (!managerView.hidden) renderManager("erase");
+}
+
 function showManager(info) {
   connectView.hidden = true;
   managerView.hidden = false;
@@ -541,9 +678,13 @@ connectButton.addEventListener("click", async () => {
 
 
 managerPanel.addEventListener("click", event => {
-  if (event.target?.id === "crash-to-brom-button") {
-    runMtkCrasher();
-  }
+  const button = event.target?.closest?.("button");
+  if (!button) return;
+  if (button.id === "crash-to-brom-button") runMtkCrasher();
+  else if (button.id === "xflash-load-da-button") runXflashDa();
+  else if (button.id === "xflash-read-button") runXflashRead();
+  else if (button.id === "xflash-write-button") runXflashWrite();
+  else if (button.id === "xflash-erase-button") runXflashErase();
 });
 
 disconnectButton.addEventListener("click", disconnect);

@@ -55,7 +55,19 @@ async function inspectDaHeader(name) {
   });
   if (!range.ok) throw new Error("HTTP " + range.status);
   const bytes = await range.arrayBuffer();
-  const metadata = parseDaFile(bytes, name, totalSize || bytes.byteLength);
+  let metadata;
+  try {
+    metadata = parseDaFile(bytes, name, totalSize || bytes.byteLength);
+  } catch (headerError) {
+    if (range.status !== 206) throw headerError;
+    const full = await fetch(url, { cache: "force-cache" });
+    if (!full.ok) throw new Error("DA header was incomplete and full download failed: HTTP " + full.status);
+    const fullBytes = await full.arrayBuffer();
+    metadata = parseDaFile(fullBytes, name);
+    const result = { name, bytes: fullBytes, metadata, headerOnly: false };
+    daCache.set(name, result);
+    return result;
+  }
   const result = { name, bytes: range.status === 206 ? null : bytes, metadata, headerOnly: range.status === 206 };
   daCache.set(name, result);
   return result;

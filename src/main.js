@@ -161,6 +161,7 @@ function executeDaMarkup() {
       ${chip?.security?.sla && !chip.security.daa && !chip.security.certificateRequired ? `<p class="safety-note">SLA challenge handling is not yet ported. DA transfer remains blocked on this target.</p>` : ""}
       ${chip && (!chip.isBrom || !chip.meid) ? `
         <button id="crash-to-brom-button" class="button button-primary" type="button">Try MTKClient crash modes</button>
+        <button id="reselect-mtk-device-button" class="button button-secondary" type="button">Select reconnected device</button>
       ` : ""}
       ${chip?.isBrom ? `<p class="safety-note">BROM mode confirmed by GET_BL_VER.</p>` : ""}
       ${(chip?.effectiveDaMode === "XFLASH" || chip?.damode === "XFLASH") && selected ? `
@@ -501,6 +502,33 @@ async function runMtkCrasher() {
   if (!managerView.hidden) renderManager("tools");
 }
 
+async function reselectMtkDevice() {
+  let selectionPromise;
+  try {
+    selectionPromise = requestMtkDevice();
+    const device = await selectionPromise;
+    if (autoDaResult?.preloader?.transport) {
+      try { await autoDaResult.preloader.transport.close(); } catch {}
+    }
+    if (activeDevice && activeDevice !== device) {
+      try { await closeDevice(activeDevice); } catch {}
+    }
+    activeDevice = device;
+    activeInfo = await openAndInspect(device);
+    renderDevice(activeInfo);
+    disconnectButton.disabled = false;
+    sidebarDeviceId.textContent = activeInfo.vendorId + " · " + activeInfo.productId;
+    setState(activeInfo.mode + " · USB connected", "connected");
+    addLog("User selected reconnected MediaTek device: " + activeInfo.vendorId + " : " + activeInfo.productId);
+    showManager(activeInfo);
+    await autoInitializeBrom(device);
+    showToast("MediaTek device reconnected.");
+  } catch (error) {
+    addLog("Device reselection failed: " + error.message);
+    showToast(error.message);
+  }
+}
+
 async function runXflashDa() {
   const button = document.querySelector("#xflash-load-da-button");
   if (button) button.disabled = true;
@@ -777,6 +805,7 @@ managerPanel.addEventListener("click", event => {
   const button = event.target?.closest?.("button");
   if (!button) return;
   if (button.id === "crash-to-brom-button") runMtkCrasher();
+  else if (button.id === "reselect-mtk-device-button") reselectMtkDevice();
   else if (button.id === "mtk-auth-button") runMtkAuthorization();
   else if (button.id === "xflash-load-da-button") runXflashDa();
   else if (button.id === "xflash-read-button") runXflashRead();

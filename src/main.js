@@ -119,10 +119,15 @@ function executeDaMarkup() {
       <p>MTKWeb starts BROM synchronization and DA compatibility analysis automatically when a BROM device is connected.</p>
       <div id="auto-da-status" class="safety-note" aria-live="polite">${escapeHTML(autoDaState)}</div>
       ${chip ? `
+        <div class="info-pair"><span>SoC profile</span><strong>${escapeHTML(chip.name || "Unknown MediaTek SoC")}</strong></div>
+        <div class="info-pair"><span>SoC family</span><strong>${escapeHTML(chip.description || "Not in chip database")}</strong></div>
         <div class="info-pair"><span>HW Code</span><strong>0x${chip.hwCode.toString(16).toUpperCase()}</strong></div>
+        <div class="info-pair"><span>DA Code</span><strong>0x${Number(chip.dacode ?? chip.hwCode).toString(16).toUpperCase()}</strong></div>
         <div class="info-pair"><span>HW Version</span><strong>0x${chip.hwVersion.toString(16).toUpperCase()}</strong></div>
         <div class="info-pair"><span>HW SubCode</span><strong>0x${chip.hwSubCode.toString(16).toUpperCase()}</strong></div>
         <div class="info-pair"><span>SW Version</span><strong>0x${chip.swVersion.toString(16).toUpperCase()}</strong></div>
+        <div class="info-pair"><span>DA mode</span><strong>${escapeHTML(chip.effectiveDaMode || chip.damode || "Unknown")}</strong></div>
+        <div class="info-pair"><span>Preloader XFlash capability</span><strong>${chip.preloaderCapabilities?.xflashSupport ? "Supported" : chip.preloaderCapabilities?.error ? "Unknown" : "Not advertised"}</strong></div>
       ` : ""}
       ${chip?.targetConfig ? `
         <div class="info-pair"><span>Bootloader version</span><strong>${chip.bootloaderVersion ?? "Unavailable"}</strong></div>

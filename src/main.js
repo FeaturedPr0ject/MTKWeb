@@ -153,6 +153,7 @@ function executeDaMarkup() {
           <button id="mtk-auth-button" class="button button-secondary" type="button">Send authorization files</button>
         </div>
       ` : ""}
+      ${chip?.security?.sla && !chip.security.daa && !chip.security.certificateRequired ? `<p class="safety-note">SLA challenge handling is not yet ported. DA transfer remains blocked on this target.</p>` : ""}
       ${chip && (!chip.isBrom || !chip.meid) ? `
         <button id="crash-to-brom-button" class="button button-primary" type="button">Try MTKClient crash modes</button>
       ` : ""}
@@ -695,6 +696,8 @@ function showManager(info) {
 function resetView() {
   activeDevice = null;
   activeInfo = null;
+  autoDaResult = null;
+  autoDaState = "Waiting for BROM connection.";
   connectView.hidden = false;
   managerView.hidden = true;
   connectButton.disabled = false;

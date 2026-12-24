@@ -30,7 +30,7 @@ export async function scanBundledDaFiles() {
 
 export async function downloadDaFile(name) {
   if (!DA_FILES.includes(name)) throw new Error("Unknown bundled DA file.");
-  if (daCache.has(name)) return daCache.get(name);
+  if (daCache.has(name) && daCache.get(name).bytes) return daCache.get(name);
   const url = new URL(name, BASE_URL);
   const response = await fetch(url, { cache: "force-cache" });
   if (!response.ok) throw new Error("Bundled DA download failed: HTTP " + response.status);
@@ -56,7 +56,7 @@ async function inspectDaHeader(name) {
   if (!range.ok) throw new Error("HTTP " + range.status);
   const bytes = await range.arrayBuffer();
   const metadata = parseDaFile(bytes, name, totalSize || bytes.byteLength);
-  const result = { name, bytes: null, metadata, headerOnly: range.status === 206 };
+  const result = { name, bytes: range.status === 206 ? null : bytes, metadata, headerOnly: range.status === 206 };
   daCache.set(name, result);
   return result;
 }

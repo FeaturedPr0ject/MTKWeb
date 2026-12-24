@@ -1,4 +1,4 @@
-import { parseDaFile } from "./da-parser.js";
+import { parseDaFile } from "./da-parser.js?v=20261224-02";
 
 export const DA_FILES = [
   "MTK_AllInOne_DA_2625.bin",
@@ -28,49 +28,76 @@ export async function scanBundledDaFiles() {
   return results;
 }
 
+async function fetchFullDa(url, name, minimumSize = 0) {
+  const fullUrl = new URL(url.href);
+  fullUrl.searchParams.set("_mtk_full", String(Date.now()));
+  const response = await fetch(fullUrl, { cache: "no-store" });
+  if (!response.ok) throw new Error("Full DA download failed: HTTP " + response.status);
+  const bytes = await response.arrayBuffer();
+  if (!bytes.byteLength || bytes.byteLength < minimumSize) {
+    throw new Error("Full DA response is incomplete: received " + bytes.byteLength +
+      " bytes; expected at least " + minimumSize + ".");
+  }
+  const metadata = parseDaFile(bytes, name, bytes.byteLength);
+  return { name, bytes, metadata, headerOnly: false };
+}
+
+function getRangeTotalSize(response) {
+  const contentRange = response.headers.get("content-range") || "";
+  const match = contentRange.match(/^bytes\s+\d+-\d+\/(\d+)$/i);
+  return match ? Number(match[1]) : 0;
+}
+
 export async function downloadDaFile(name) {
   if (!DA_FILES.includes(name)) throw new Error("Unknown bundled DA file.");
   if (daCache.has(name) && daCache.get(name).bytes) return daCache.get(name);
   const url = new URL(name, BASE_URL);
-  const response = await fetch(url, { cache: "force-cache" });
-  if (!response.ok) throw new Error("Bundled DA download failed: HTTP " + response.status);
-  const bytes = await response.arrayBuffer();
-  if (!bytes.byteLength) throw new Error("DA file is empty.");
-  const metadata = parseDaFile(bytes, name);
-  const result = { name, bytes, metadata };
+  const result = await fetchFullDa(url, name);
   daCache.set(name, result);
   return result;
 }
 
-
 async function inspectDaHeader(name) {
   if (daCache.has(name)) return daCache.get(name);
   const url = new URL(name, BASE_URL);
-  const head = await fetch(url, { method: "HEAD", cache: "force-cache" });
-  if (!head.ok) throw new Error("HTTP " + head.status);
-  const totalSize = Number(head.headers.get("content-length") || 0);
+  const head = await fetch(url, { method: "HEAD", cache: "no-store" });
+  if (!head.ok) throw new Error("HEAD request failed: HTTP " + head.status);
+  const headSize = Number(head.headers.get("content-length") || 0);
   const range = await fetch(url, {
     headers: { Range: "bytes=0-65535" },
-    cache: "force-cache"
+    cache: "no-store"
   });
-  if (!range.ok) throw new Error("HTTP " + range.status);
+  if (!range.ok) throw new Error("Range request failed: HTTP " + range.status);
   const bytes = await range.arrayBuffer();
-  let metadata;
-  try {
-    metadata = parseDaFile(bytes, name, totalSize || bytes.byteLength);
-  } catch (headerError) {
-    if (range.status !== 206) throw headerError;
-    const full = await fetch(url, { cache: "force-cache" });
-    if (!full.ok) throw new Error("DA header was incomplete and full download failed: HTTP " + full.status);
-    const fullBytes = await full.arrayBuffer();
-    metadata = parseDaFile(fullBytes, name);
-    const result = { name, bytes: fullBytes, metadata, headerOnly: false };
+  const rangeTotal = getRangeTotalSize(range);
+  const totalSize = rangeTotal || headSize;
+
+  if (range.status === 206 && !totalSize) {
+    const result = await fetchFullDa(url, name, bytes.byteLength + 1);
     daCache.set(name, result);
     return result;
   }
-  const result = { name, bytes: range.status === 206 ? null : bytes, metadata, headerOnly: range.status === 206 };
-  daCache.set(name, result);
-  return result;
+
+  try {
+    const metadata = parseDaFile(bytes, name, totalSize || bytes.byteLength);
+    if (range.status === 206) {
+      const result = { name, bytes: null, metadata, headerOnly: true };
+      daCache.set(name, result);
+      return result;
+    }
+    if (bytes.byteLength < totalSize) {
+      const result = await fetchFullDa(url, name, totalSize);
+      daCache.set(name, result);
+      return result;
+    }
+    const result = { name, bytes, metadata, headerOnly: false };
+    daCache.set(name, result);
+    return result;
+  } catch (headerError) {
+    const result = await fetchFullDa(url, name, totalSize || bytes.byteLength + 1);
+    daCache.set(name, result);
+    return result;
+  }
 }
 
 export async function findCompatibleDa(chip, onProgress = () => {}) {

@@ -158,21 +158,10 @@ export async function runBromHandshake(device, retries = 3) {
             versionReserved: versionView.getUint16(6, false)
           };
 
-          const readCommand = async (command, length, echoed = true) => {
+          const readRawCommand = async (command, length) => {
             const sent = await device.transferOut(pair.output.endpointNumber, new Uint8Array([command]));
             if (sent.status !== "ok" || sent.bytesWritten !== 1) {
               throw new Error("BROM command write failed: 0x" + command.toString(16));
-            }
-            const echo = await device.transferIn(pair.input.endpointNumber, 1);
-            if (echo.status !== "ok" || !echo.data || echo.data.byteLength !== 1) {
-              throw new Error("No response for BROM command 0x" + command.toString(16));
-            }
-            const echoValue = echo.data.getUint8(0);
-            if (echoed && echoValue !== command) {
-              throw new Error("BROM command echo mismatch: 0x" + command.toString(16));
-            }
-            if (!echoed && echoValue === 0) {
-              throw new Error("BROM command returned an empty version response.");
             }
             const response = await device.transferIn(pair.input.endpointNumber, length);
             if (response.status !== "ok" || !response.data || response.data.byteLength !== length) {
@@ -207,13 +196,13 @@ export async function runBromHandshake(device, retries = 3) {
           let bootloaderVersion = null;
           let bromVersion = null;
           try {
-            const bl = await readCommand(0xfe, 0, false);
-            bootloaderVersion = bl.length ? bl[0] : null;
+            const bl = await readRawCommand(0xfe, 1);
+            bootloaderVersion = bl[0];
           } catch (error) {
             targetConfig = { ...(targetConfig || {}), bootloaderVersionError: error.message };
           }
           try {
-            const brom = await readCommand(0xff, 1, false);
+            const brom = await readRawCommand(0xff, 1);
             bromVersion = brom[0];
           } catch (error) {
             targetConfig = { ...(targetConfig || {}), bromVersionError: error.message };

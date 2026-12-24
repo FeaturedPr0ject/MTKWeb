@@ -5,22 +5,30 @@ import {
   requestMtkDevice
 } from "./usb.js";
 
+const connectView = document.querySelector("#connect-view");
+const managerView = document.querySelector("#manager-view");
 const connectButton = document.querySelector("#connect-button");
 const disconnectButton = document.querySelector("#disconnect-button");
+const sidebarDisconnect = document.querySelector("#sidebar-disconnect");
 const browserSupport = document.querySelector("#browser-support");
 const deviceState = document.querySelector("#device-state");
 const deviceSummary = document.querySelector("#device-summary");
-const descriptorOutput = document.querySelector("#descriptor-output");
 const toast = document.querySelector("#toast");
+const managerPanel = document.querySelector("#manager-panel");
+const viewTitle = document.querySelector("#view-title");
+const sidebarDeviceId = document.querySelector("#sidebar-device-id");
 
 let activeDevice = null;
+let activeInfo = null;
 let toastTimer = null;
+let currentView = "overview";
+let logLines = [];
 
 function showToast(message) {
   toast.textContent = message;
   toast.classList.add("visible");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toast.classList.remove("visible"), 3200);
+  toastTimer = setTimeout(() => toast.classList.remove("visible"), 2800);
 }
 
 function setState(label, kind) {
@@ -28,7 +36,24 @@ function setState(label, kind) {
   deviceState.className = "state state-" + kind;
 }
 
+function escapeHTML(value) {
+  return String(value ?? "").replace(/[&<>"']/g, character => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
+  })[character]);
+}
+
+function addLog(message) {
+  const time = new Date().toLocaleTimeString();
+  logLines.push("[" + time + "] " + message);
+  if (logLines.length > 250) logLines = logLines.slice(-250);
+}
+
 function renderDevice(info) {
+  deviceSummary.className = "device-details";
   deviceSummary.innerHTML = "";
   const rows = [
     ["Device", info.productName],
@@ -49,18 +74,157 @@ function renderDevice(info) {
     row.append(key, val);
     deviceSummary.append(row);
   }
+}
 
-  descriptorOutput.textContent = JSON.stringify(info.configurations, null, 2);
+function overviewMarkup() {
+  const info = activeInfo;
+  return `
+    <div class="overview-grid">
+      <article class="info-card">
+        <h2>Device information</h2>
+        <div class="info-pair"><span>Product</span><strong>${escapeHTML(info.productName)}</strong></div>
+        <div class="info-pair"><span>Manufacturer</span><strong>${escapeHTML(info.manufacturerName)}</strong></div>
+        <div class="info-pair"><span>USB Vendor ID</span><strong>${escapeHTML(info.vendorId)}</strong></div>
+        <div class="info-pair"><span>USB Product ID</span><strong>${escapeHTML(info.productId)}</strong></div>
+        <div class="info-pair"><span>Serial</span><strong>${escapeHTML(info.serialNumber)}</strong></div>
+      </article>
+      <article class="info-card">
+        <h2>Connection</h2>
+        <div class="info-pair"><span>USB mode</span><strong>${escapeHTML(info.mode)}</strong></div>
+        <div class="info-pair"><span>USB interface</span><strong>${info.configurations.length} configuration(s)</strong></div>
+        <div class="info-pair"><span>BROM handshake</span><strong>Pending implementation</strong></div>
+        <div class="info-pair"><span>DA status</span><strong>Not uploaded</strong></div>
+      </article>
+    </div>
+    <div class="placeholder-card" style="margin-top:16px">
+      <h2>Device is visible over USB</h2>
+      <p>The browser recognized a MediaTek USB device with the BROM product ID. This is USB identification only, not proof that the BROM protocol handshake has completed.</p>
+    </div>`;
+}
+
+function featureMarkup(view) {
+  const sections = {
+    read: {
+      title: "Read flash",
+      intro: "MTK GUI-style read tools. Partition discovery and DA communication are not connected yet.",
+      cards: [
+        ["Read selected partitions", "Choose GPT partitions and export their contents."],
+        ["Read full flash", "Dump the user storage area to a local file."],
+        ["Read boot regions", "Read Boot1, Boot2 or RPMB where supported."]
+      ]
+    },
+    write: {
+      title: "Write flash",
+      intro: "Write operations can overwrite device data. They stay disabled until the transport, DA and storage layers are validated.",
+      cards: [
+        ["Write selected partitions", "Choose image files for individual GPT partitions."],
+        ["Write full flash", "Write a complete storage image."],
+        ["Write boot regions", "Write Boot1 or Boot2 images."]
+      ]
+    },
+    erase: {
+      title: "Erase",
+      intro: "Erase is destructive. No erase command is sent by this preview.",
+      cards: [
+        ["Erase selected partitions", "Select GPT partitions to erase."],
+        ["Erase Boot1 / Boot2", "Erase supported boot storage regions."],
+        ["Erase RPMB", "RPMB operations require additional device-specific handling."]
+      ]
+    },
+    tools: {
+      title: "Tools",
+      intro: "Utility actions from the desktop MTK GUI are shown here as a future interface.",
+      cards: [
+        ["DA loader", "Select a compatible Download Agent file."],
+        ["Preloader", "Load a matching preloader file."],
+        ["Lock / unlock", "Security operations require verified protocol support."],
+        ["Generate keys", "Key generation requires the corresponding MTK security implementation."]
+      ]
+    }
+  };
+  const section = sections[view];
+  return `
+    <div class="placeholder-card">
+      <h2>${section.title}</h2>
+      <p>${section.intro}</p>
+    </div>
+    <div class="feature-grid" style="margin-top:16px">
+      ${section.cards.map(([title, description]) => `
+        <article class="tool-card">
+          <h2>${title}</h2>
+          <p>${description}</p>
+          <button class="button button-secondary" type="button" disabled>Not available yet</button>
+        </article>`).join("")}
+    </div>`;
+}
+
+function logsMarkup() {
+  const usbDump = activeInfo ? JSON.stringify(activeInfo.configurations, null, 2) : "";
+  return `
+    <article class="info-card">
+      <h2>Connection log</h2>
+      <pre class="log-output">${escapeHTML(logLines.join("\n") || "No log entries.")}</pre>
+    </article>
+    <article class="info-card" style="margin-top:16px">
+      <h2>USB descriptors</h2>
+      <pre class="descriptor-output">${escapeHTML(usbDump)}</pre>
+    </article>`;
+}
+
+function renderManager(view = "overview") {
+  if (!activeInfo) return;
+  currentView = view;
+  const titles = {
+    overview: "Overview",
+    read: "Read flash",
+    write: "Write flash",
+    erase: "Erase",
+    tools: "Tools",
+    logs: "Logs"
+  };
+  viewTitle.textContent = titles[view] || "Overview";
+  managerPanel.innerHTML = view === "overview"
+    ? overviewMarkup()
+    : view === "logs"
+      ? logsMarkup()
+      : featureMarkup(view);
+
+  document.querySelectorAll(".nav-button").forEach(button => {
+    button.classList.toggle("active", button.dataset.view === view);
+    button.setAttribute("aria-current", button.dataset.view === view ? "page" : "false");
+  });
+}
+
+function showManager(info) {
+  connectView.hidden = true;
+  managerView.hidden = false;
+  sidebarDeviceId.textContent = info.vendorId + " · " + info.productId;
+  renderManager("overview");
 }
 
 function resetView() {
   activeDevice = null;
+  activeInfo = null;
+  connectView.hidden = false;
+  managerView.hidden = true;
   connectButton.disabled = false;
   disconnectButton.disabled = true;
   setState("Not connected", "idle");
-  deviceSummary.textContent = "No device selected yet.";
+  deviceSummary.textContent = "No device selected.";
   deviceSummary.className = "empty-state";
-  descriptorOutput.textContent = "Waiting for a device…";
+}
+
+async function disconnect() {
+  const device = activeDevice;
+  try {
+    await closeDevice(device);
+    addLog("USB device disconnected.");
+    showToast("Device disconnected.");
+  } catch (error) {
+    showToast("Disconnect warning: " + error.message);
+  } finally {
+    resetView();
+  }
 }
 
 if (isWebUsbSupported()) {
@@ -82,37 +246,43 @@ connectButton.addEventListener("click", async () => {
     setState("Opening USB device", "working");
 
     const info = await openAndInspect(device);
+    activeInfo = info;
     renderDevice(info);
-    deviceSummary.className = "device-details";
     disconnectButton.disabled = false;
+    addLog("USB device opened: " + info.vendorId + " : " + info.productId);
+    addLog("Detected USB mode: " + info.mode);
 
-    const isBrom = info.mode === "BROM";
-    setState(isBrom ? "BROM device detected" : info.mode + " detected", "connected");
-    showToast("USB device opened. Descriptor inspection completed.");
+    if (info.mode === "BROM") {
+      setState("BROM USB ID recognized", "connected");
+      showManager(info);
+      showToast("BROM USB device recognized. Protocol handshake is still pending.");
+    } else {
+      setState(info.mode + " detected", "connected");
+      showToast("USB device opened. This is not a recognized BROM PID.");
+    }
   } catch (error) {
     resetView();
     setState("Connection failed", "error");
-    descriptorOutput.textContent = error.message;
+    addLog("Connection failed: " + error.message);
     showToast(error.message);
   } finally {
     connectButton.disabled = Boolean(activeDevice);
   }
 });
 
-disconnectButton.addEventListener("click", async () => {
-  try {
-    await closeDevice(activeDevice);
-    showToast("USB device disconnected.");
-  } catch (error) {
-    showToast("Disconnect warning: " + error.message);
-  } finally {
-    resetView();
-  }
+disconnectButton.addEventListener("click", disconnect);
+sidebarDisconnect.addEventListener("click", disconnect);
+
+document.querySelectorAll(".nav-button").forEach(button => {
+  button.addEventListener("click", () => renderManager(button.dataset.view));
 });
 
-navigator.usb?.addEventListener("disconnect", event => {
-  if (activeDevice && event.device === activeDevice) {
-    resetView();
-    showToast("The USB device was unplugged.");
-  }
-});
+if (navigator.usb) {
+  navigator.usb.addEventListener("disconnect", event => {
+    if (activeDevice && event.device === activeDevice) {
+      addLog("USB device unplugged.");
+      resetView();
+      showToast("The USB device was unplugged.");
+    }
+  });
+}

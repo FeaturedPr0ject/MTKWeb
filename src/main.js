@@ -441,6 +441,7 @@ async function runMtkCrasher() {
         });
         autoDaResult.selection = selection;
       }
+      autoDaResult.xflash = null;
       return next;
     });
 

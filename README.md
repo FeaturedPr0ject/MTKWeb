@@ -2,22 +2,6 @@
 
 A browser-based MediaTek USB toolkit. The goal is to port the relevant `mtkclient` transport and BROM protocol logic from Python to JavaScript, using WebUSB for direct communication.
 
-## GitHub Pages
-
-MTKWeb is designed as a static website. No Node.js server, Python runtime, or local bridge is required after deployment.
-
-To publish it:
-
-1. Open the repository **Settings**.
-2. Select **Pages** in the sidebar.
-3. Under **Build and deployment**, choose **Deploy from a branch**.
-4. Select branch `webusb-js-port` and folder `/ (root)`.
-5. Save and wait for GitHub Pages to finish publishing.
-
-The published address will normally be:
-
-`https://featuredpr0ject.github.io/MTKWeb/`
-
 If the repository owner or repository name changes, the Pages address may change too.
 
 For local testing, serve the folder from localhost (for example, `npx serve .`). Open it in Chrome or Edge. WebUSB requires HTTPS or localhost and explicit USB permission.

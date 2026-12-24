@@ -72,3 +72,57 @@ export async function closeDevice(device) {
     await device.close();
   }
 }
+
+
+export async function runBromHandshake(device, retries = 3) {
+  if (!device || device.vendorId !== MTK_VENDOR_ID || device.productId !== 0x0003) {
+    throw new Error("A MediaTek BROM device (VID 0x0E8D, PID 0x0003) is required.");
+  }
+  if (!device.opened) await device.open();
+  if (!device.configuration) await device.selectConfiguration(device.configurations[0].configurationValue);
+
+  const candidates = [];
+  for (const iface of device.configuration.interfaces) {
+    for (const alternate of iface.alternates) {
+      const input = alternate.endpoints.find(endpoint => endpoint.direction === "in" && endpoint.type === "bulk");
+      const output = alternate.endpoints.find(endpoint => endpoint.direction === "out" && endpoint.type === "bulk");
+      if (input && output) candidates.push({ interfaceNumber: iface.interfaceNumber, alternateSetting: alternate.alternateSetting, input, output });
+    }
+  }
+  if (!candidates.length) throw new Error("No bulk IN/OUT endpoint pair was found on the BROM interface.");
+
+  let lastError;
+  for (const pair of candidates) {
+    try {
+      await device.claimInterface(pair.interfaceNumber);
+      if (pair.alternateSetting) await device.selectAlternateInterface(pair.interfaceNumber, pair.alternateSetting);
+      for (let attempt = 0; attempt < retries; attempt++) {
+        let success = true;
+        for (const byte of [0xa0, 0x0a, 0x50, 0x05]) {
+          const sent = await device.transferOut(pair.output.endpointNumber, new Uint8Array([byte]));
+          if (sent.status !== "ok" || sent.bytesWritten !== 1) {
+            throw new Error("BROM handshake write failed.");
+          }
+          const received = await device.transferIn(pair.input.endpointNumber, 1);
+          if (received.status !== "ok" || !received.data || received.data.byteLength !== 1 ||
+              received.data.getUint8(0) !== ((~byte) & 0xff)) {
+            success = false;
+            break;
+          }
+        }
+        if (success) {
+          return {
+            success: true,
+            interfaceNumber: pair.interfaceNumber,
+            endpointIn: pair.input.endpointNumber,
+            endpointOut: pair.output.endpointNumber,
+            protocol: "MediaTek BROM sync"
+          };
+        }
+      }
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw new Error(lastError ? "BROM handshake failed: " + lastError.message : "BROM handshake did not return the expected byte echoes.");
+}

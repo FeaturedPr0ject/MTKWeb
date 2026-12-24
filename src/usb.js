@@ -9,7 +9,12 @@ export const MTK_PRODUCT_IDS = {
   0x2001: "Preloader",
   0x201d: "Preloader",
   0x20ff: "Preloader",
-  0x3000: "Preloader"
+  0x3000: "Preloader",
+  0xf200: "BROM",
+  0xd1e9: "BROM",
+  0xd1e2: "BROM",
+  0xd1ec: "BROM",
+  0xd1dd: "BROM"
 };
 
 export function isWebUsbSupported() {
@@ -180,14 +185,14 @@ export async function runBromHandshake(device, retries = 5) {
 
 export async function waitForMtkReconnect(options = {}) {
   if (!isWebUsbSupported()) throw new Error("WebUSB is unavailable.");
-  const productId = options.productId ?? 0x0003;
+  const productIds = new Set(options.productIds || [options.productId ?? 0x0003]);
   const timeoutMs = options.timeoutMs ?? 15000;
   const previous = options.previousDevice ?? null;
   const usb = navigator.usb;
 
   const isTarget = device =>
     device.vendorId === MTK_VENDOR_ID &&
-    device.productId === productId &&
+    productIds.has(device.productId) &&
     device !== previous;
 
   const existing = await usb.getDevices();

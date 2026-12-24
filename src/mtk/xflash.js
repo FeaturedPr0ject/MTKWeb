@@ -1,0 +1,731 @@
+const MAGIC = 0xfeeeeeef;
+const DATA_TYPE_PROTOCOL_FLOW = 1;
+
+export const XFLASH_COMMANDS = {
+  FORMAT: 0x010003,
+  WRITE_DATA: 0x010004,
+  READ_DATA: 0x010005,
+  BOOT_TO: 0x010008,
+  DEVICE_CTRL: 0x010009,
+  INIT_EXT_RAM: 0x01000a,
+  SETUP_ENVIRONMENT: 0x010100,
+  SETUP_HW_INIT_PARAMS: 0x010101,
+  SET_RESET_KEY: 0x020004,
+  SET_CHECKSUM_LEVEL: 0x020003,
+  GET_EMMC_INFO: 0x040001,
+  GET_NAND_INFO: 0x040002,
+  GET_NOR_INFO: 0x040003,
+  GET_UFS_INFO: 0x040004,
+  GET_PACKET_LENGTH: 0x040007,
+  GET_CONNECTION_AGENT: 0x04000a,
+  GET_RAM_INFO: 0x04000c,
+  CC_OPTIONAL_DOWNLOAD_ACT: 0x080005,
+  SYNC_SIGNAL: 0x434e5953
+};
+
+export const XFLASH_STORAGE = {
+  EMMC: 0x01,
+  SDMMC: 0x02,
+  NAND: 0x10,
+  NOR: 0x20,
+  UFS: 0x30
+};
+
+export const XFLASH_PARTITIONS = {
+  EMMC_BOOT1: 1,
+  EMMC_BOOT2: 2,
+  EMMC_RPMB: 3,
+  EMMC_GP1: 4,
+  EMMC_GP2: 5,
+  EMMC_GP3: 6,
+  EMMC_GP4: 7,
+  EMMC_USER: 8,
+  UFS_BOOT1: 1,
+  UFS_BOOT2: 2,
+  UFS_USER: 3,
+  UFS_RPMB: 4
+};
+
+const u32le = value => {
+  const bytes = new Uint8Array(4);
+  new DataView(bytes.buffer).setUint32(0, value >>> 0, true);
+  return bytes;
+};
+
+const u64le = value => {
+  const bytes = new Uint8Array(8);
+  new DataView(bytes.buffer).setBigUint64(0, BigInt(value), true);
+  return bytes;
+};
+
+const readU16le = (bytes, offset = 0) =>
+  new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint16(offset, true);
+
+const readU32le = (bytes, offset = 0) =>
+  new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(offset, true);
+
+const readU64le = (bytes, offset = 0) =>
+  new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getBigUint64(offset, true);
+
+function asBytes(value) {
+  if (value instanceof Uint8Array) return value;
+  if (value instanceof ArrayBuffer) return new Uint8Array(value);
+  if (ArrayBuffer.isView(value)) {
+    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  }
+  throw new TypeError("Expected binary data.");
+}
+
+function joinBytes(...parts) {
+  const length = parts.reduce((sum, part) => sum + part.byteLength, 0);
+  const output = new Uint8Array(length);
+  let offset = 0;
+  for (const part of parts) {
+    output.set(part, offset);
+    offset += part.byteLength;
+  }
+  return output;
+}
+
+function frameHeader(length, type = DATA_TYPE_PROTOCOL_FLOW) {
+  const header = new Uint8Array(12);
+  const view = new DataView(header.buffer);
+  view.setUint32(0, MAGIC, true);
+  view.setUint32(4, type, true);
+  view.setUint32(8, length, true);
+  return header;
+}
+
+function ascii(bytes) {
+  return new TextDecoder().decode(bytes).replace(/\0+$/g, "").trim();
+}
+
+function sum16(bytes) {
+  let total = 0;
+  for (const byte of bytes) total = (total + byte) & 0xffff;
+  return total;
+}
+
+function delay(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+export class MtkXFlash {
+  constructor(transport, options = {}) {
+    this.transport = transport;
+    this.chip = options.chip || {};
+    this.onProgress = options.onProgress || (() => {});
+    this.stage1Ready = false;
+    this.stage2Ready = false;
+    this.stage2Address = null;
+    this.stage2Size = 0;
+    this.stage2Data = null;
+    this.connectionAgent = null;
+    this.packetLength = { write: 0x10000, read: 0x100000 };
+    this.storage = null;
+  }
+
+  progress(message) {
+    this.onProgress(message);
+  }
+
+  async sendFrame(data, type = DATA_TYPE_PROTOCOL_FLOW) {
+    const bytes = asBytes(data);
+    await this.transport.write(frameHeader(bytes.byteLength, type));
+    for (let offset = 0; offset < bytes.byteLength; offset += 0x200) {
+      await this.transport.write(bytes.subarray(offset, Math.min(offset + 0x200, bytes.byteLength)));
+    }
+    return true;
+  }
+
+  async sendValue(value) {
+    return this.sendFrame(u32le(value));
+  }
+
+  async readFrame() {
+    const header = await this.transport.readExact(12);
+    const magic = readU32le(header, 0);
+    const dataType = readU32le(header, 4);
+    const length = readU32le(header, 8);
+    if (magic !== MAGIC) {
+      throw new Error("XFlash response magic mismatch: 0x" + magic.toString(16));
+    }
+    if (length > 0x4000000) {
+      throw new Error("XFlash response exceeds the 64 MiB safety limit.");
+    }
+    const data = await this.transport.readExact(length);
+    return { magic, dataType, length, data };
+  }
+
+  async readData() {
+    const frame = await this.readFrame();
+    return frame.data;
+  }
+
+  async readStatus() {
+    const data = await this.readData();
+    if (data.byteLength === 2) return readU16le(data);
+    if (data.byteLength >= 4) {
+      const value = readU32le(data);
+      return data.byteLength === 4 && value === MAGIC ? 0 : value;
+    }
+    throw new Error("XFlash status response has an invalid length.");
+  }
+
+  async expectStatus(expected = 0, operation = "XFlash command") {
+    const status = await this.readStatus();
+    if (status !== expected) {
+      throw new Error(operation + " failed with status 0x" + status.toString(16).toUpperCase());
+    }
+    return status;
+  }
+
+  async sendParameters(parameters) {
+    const list = Array.isArray(parameters) ? parameters : [parameters];
+    for (const item of list) {
+      const bytes = asBytes(item);
+      await this.sendFrame(bytes);
+    }
+    const status = await this.readStatus();
+    if (status !== 0 && status !== 0xc0040050) {
+      throw new Error("XFlash parameter transfer failed with status 0x" + status.toString(16).toUpperCase());
+    }
+    return true;
+  }
+
+  async sendDeviceControl(command, parameters = undefined) {
+    await this.sendValue(XFLASH_COMMANDS.DEVICE_CTRL);
+    await this.expectStatus(0, "DEVICE_CTRL");
+    await this.sendValue(command);
+    await this.expectStatus(0, "Device control " + hex(command));
+    if (parameters === undefined) {
+      return this.readData();
+    }
+    return this.sendParameters(parameters);
+  }
+
+  async acknowledge(readStatus = true) {
+    if (this.chip.dacode === 0x6781) {
+      const packet = new Uint8Array(16);
+      const view = new DataView(packet.buffer);
+      view.setUint32(0, MAGIC, true);
+      view.setUint32(4, DATA_TYPE_PROTOCOL_FLOW, true);
+      view.setUint32(8, 4, true);
+      view.setUint32(12, 0, true);
+      await this.transport.write(packet);
+    } else {
+      await this.transport.write(frameHeader(4));
+      await this.transport.write(u32le(0));
+    }
+    return readStatus ? this.readStatus() : true;
+  }
+
+  async sync() {
+    await this.sendValue(XFLASH_COMMANDS.SYNC_SIGNAL);
+    return true;
+  }
+
+  async setupEnvironment(options = {}) {
+    const logLevel = options.logLevel ?? 0;
+    const logChannel = options.logChannel === "UART" ? 1
+      : options.logChannel === "BOTH" ? 3 : 2;
+    const systemOs = options.systemOs ?? 1;
+    const parameters = joinBytes(
+      u32le(logLevel),
+      u32le(logChannel),
+      u32le(systemOs),
+      u32le(0),
+      u32le(0)
+    );
+    await this.sendValue(XFLASH_COMMANDS.SETUP_ENVIRONMENT);
+    await this.sendParameters(parameters);
+  }
+
+  async setupHardware() {
+    await this.sendValue(XFLASH_COMMANDS.SETUP_HW_INIT_PARAMS);
+    await this.sendParameters(u32le(0));
+  }
+
+  async uploadStage1(preloader, selection, options = {}) {
+    if (!preloader?.initialized || !preloader.info?.chip) {
+      throw new Error("Preloader must be initialized before DA Stage 1.");
+    }
+    if (preloader.info.chip.damode !== "XFLASH" && preloader.info.chip.damode !== 5) {
+      throw new Error("This Stage 1 implementation is for XFlash DA profiles only.");
+    }
+    const entry = selection?.entry;
+    const loader = selection?.loader;
+    if (!entry || !loader?.bytes) throw new Error("A fully downloaded, parsed DA file is required.");
+    if (!entry.regions || entry.regions.length < 3) {
+      throw new Error("Selected DA entry does not contain Stage 1 and Stage 2 regions.");
+    }
+    const stage1 = entry.regions[1];
+    const stage2 = entry.regions[2];
+    const binary = asBytes(loader.bytes);
+    validateRegion(stage1, binary.byteLength, "DA Stage 1");
+    validateRegion(stage2, binary.byteLength, "DA Stage 2");
+    const stage1Data = binary.subarray(stage1.bufferOffset, stage1.bufferOffset + stage1.length);
+    const stage2Full = binary.subarray(stage2.bufferOffset, stage2.bufferOffset + stage2.length);
+    if (stage1Data.byteLength !== stage1.length || stage2Full.byteLength !== stage2.length) {
+      throw new Error("DA regions were truncated while extracting the loader.");
+    }
+
+    this.progress("Sending XFlash DA Stage 1…");
+    await preloader.sendDa(stage1.startAddress, stage1.length, stage1.signatureLength, stage1Data);
+    this.progress("Jumping to XFlash DA Stage 1…");
+    await preloader.jumpDa(stage1.startAddress);
+    const syncByte = await this.transport.readExact(1);
+    if (syncByte[0] !== 0xc0) {
+      throw new Error("DA Stage 1 sync byte mismatch: 0x" + syncByte[0].toString(16));
+    }
+    this.progress("Synchronizing XFlash protocol…");
+    await this.sync();
+    await this.setupEnvironment(options);
+    await this.setupHardware();
+    const signal = await this.readData();
+    if (signal.byteLength !== 4 || readU32le(signal) !== XFLASH_COMMANDS.SYNC_SIGNAL) {
+      throw new Error("XFlash Stage 1 did not return the expected SYNC_SIGNAL.");
+    }
+
+    const signatureLength = stage2.signatureLength || 0;
+    if (signatureLength > stage2Full.byteLength) throw new Error("Stage 2 signature length exceeds region size.");
+    this.stage2Data = stage2Full.subarray(0, stage2Full.byteLength - signatureLength);
+    this.stage2Address = stage2.startAddress;
+    this.stage2Size = this.stage2Data.byteLength;
+    this.stage1Ready = true;
+    this.progress("XFlash Stage 1 is ready.");
+    return {
+      stage1Address: stage1.startAddress,
+      stage1Size: stage1Data.byteLength,
+      stage2Address: this.stage2Address,
+      stage2Size: this.stage2Size
+    };
+  }
+
+  async sendEmi(emiData) {
+    const emi = asBytes(emiData);
+    if (!emi.byteLength) throw new Error("EMI data is empty.");
+    await this.sendValue(XFLASH_COMMANDS.INIT_EXT_RAM);
+    await this.expectStatus(0, "INIT_EXT_RAM");
+    await this.sendValue(emi.byteLength);
+    await this.sendParameters(emi);
+    return true;
+  }
+
+  async bootTo(address, data, options = {}) {
+    const bytes = asBytes(data);
+    await this.sendValue(XFLASH_COMMANDS.BOOT_TO);
+    await this.expectStatus(0, "BOOT_TO");
+    const parameters = joinBytes(u64le(address), u64le(bytes.byteLength));
+    await this.transport.write(frameHeader(parameters.byteLength));
+    await this.transport.write(parameters);
+    await this.sendFrame(bytes);
+    await this.expectStatus(0, "Stage 2 data transfer");
+    if (options.timeoutMs !== 0) await delay(options.timeoutMs ?? 500);
+    const status = await this.readStatus();
+    if (status !== XFLASH_COMMANDS.SYNC_SIGNAL && status !== 0) {
+      throw new Error("DA Stage 2 boot failed with status 0x" + status.toString(16).toUpperCase());
+    }
+    return true;
+  }
+
+  async bootStage2(options = {}) {
+    if (!this.stage1Ready || !this.stage2Data) throw new Error("Upload DA Stage 1 before Stage 2.");
+    await this.sendDeviceControl(XFLASH_COMMANDS.SET_RESET_KEY, u32le(0x68));
+    await this.sendDeviceControl(XFLASH_COMMANDS.SET_CHECKSUM_LEVEL, u32le(0));
+    const agentBytes = await this.sendDeviceControl(XFLASH_COMMANDS.GET_CONNECTION_AGENT);
+    const agentStatus = await this.readStatus();
+    if (agentStatus !== 0) {
+      throw new Error("GET_CONNECTION_AGENT failed with status 0x" + agentStatus.toString(16));
+    }
+    this.connectionAgent = ascii(agentBytes).toLowerCase();
+    if (!["brom", "preloader"].includes(this.connectionAgent)) {
+      throw new Error("Unknown MTK connection agent: " + (this.connectionAgent || "empty"));
+    }
+
+    if (this.connectionAgent === "brom") {
+      if (!options.emiData) {
+        throw new Error("The connection agent is BROM. Provide EMI data extracted from the matching device preloader before loading Stage 2.");
+      }
+      this.progress("Initializing external DRAM with supplied EMI…");
+      await this.sendEmi(options.emiData);
+    }
+
+    this.progress("Booting XFlash DA Stage 2…");
+    await this.bootTo(this.stage2Address, this.stage2Data);
+    this.stage2Ready = true;
+    this.progress("DA Stage 2 booted. Querying storage devices…");
+    this.storage = await this.getStorageInfo();
+    this.packetLength = await this.getPacketLength();
+    return {
+      connectionAgent: this.connectionAgent,
+      stage2Address: this.stage2Address,
+      stage2Size: this.stage2Size,
+      storage: this.storage,
+      packetLength: this.packetLength
+    };
+  }
+
+  async getDeviceControlData(command, label) {
+    const response = await this.sendDeviceControl(command);
+    const status = await this.readStatus();
+    if (status !== 0) {
+      throw new Error(label + " failed with status 0x" + status.toString(16));
+    }
+    return response;
+  }
+
+  async getPacketLength() {
+    const data = await this.getDeviceControlData(XFLASH_COMMANDS.GET_PACKET_LENGTH, "GET_PACKET_LENGTH");
+    if (data.byteLength < 8) throw new Error("GET_PACKET_LENGTH response is truncated.");
+    const write = readU32le(data, 0);
+    const read = readU32le(data, 4);
+    if (!write || !read || write > 0x400000 || read > 0x400000) {
+      throw new Error("GET_PACKET_LENGTH returned invalid packet sizes.");
+    }
+    return { write, read };
+  }
+
+  async getRamInfo() {
+    try {
+      const data = await this.getDeviceControlData(XFLASH_COMMANDS.GET_RAM_INFO, "GET_RAM_INFO");
+      if (data.byteLength === 24) {
+        return {
+          sram: parseRamInfo32(data, 0),
+          dram: parseRamInfo32(data, 12)
+        };
+      }
+      if (data.byteLength === 48) {
+        return {
+          sram: parseRamInfo64(data, 0),
+          dram: parseRamInfo64(data, 24)
+        };
+      }
+      throw new Error("GET_RAM_INFO returned an unsupported data length.");
+    } catch (error) {
+      return { error: error.message, sram: null, dram: null };
+    }
+  }
+
+  async getEmmcInfo() {
+    try {
+      const data = await this.getDeviceControlData(XFLASH_COMMANDS.GET_EMMC_INFO, "GET_EMMC_INFO");
+      if (data.byteLength < 8 + 64 + 16 + 8) throw new Error("eMMC information is truncated.");
+      let offset = 0;
+      const type = readU32le(data, offset); offset += 4;
+      const blockSize = readU32le(data, offset); offset += 4;
+      const sizes = Array.from({ length: 8 }, () => {
+        const size = readU64le(data, offset);
+        offset += 8;
+        return Number(size);
+      });
+      const cid = data.slice(offset, offset + 16); offset += 16;
+      const firmwareVersion = Number(readU64le(data, offset)); offset += 8;
+      return {
+        type, blockSize,
+        boot1Size: sizes[0], boot2Size: sizes[1], rpmbSize: sizes[2],
+        gp1Size: sizes[3], gp2Size: sizes[4], gp3Size: sizes[5], gp4Size: sizes[6],
+        userSize: sizes[7], cid, firmwareVersion, unknown: data.slice(offset)
+      };
+    } catch (error) {
+      return { error: error.message, type: 0 };
+    }
+  }
+
+  async getNandInfo() {
+    try {
+      const data = await this.getDeviceControlData(XFLASH_COMMANDS.GET_NAND_INFO, "GET_NAND_INFO");
+      if (data.byteLength < 45) throw new Error("NAND information is truncated.");
+      return {
+        type: readU32le(data, 0),
+        pageSize: readU32le(data, 4),
+        blockSize: readU32le(data, 8),
+        spareSize: readU32le(data, 12),
+        totalSize: Number(readU64le(data, 16)),
+        availableSize: Number(readU64le(data, 24)),
+        badBlockTableExists: data[32] !== 0,
+        nandId: data.slice(33, 45)
+      };
+    } catch (error) {
+      return { error: error.message, type: 0 };
+    }
+  }
+
+  async getNorInfo() {
+    try {
+      const data = await this.getDeviceControlData(XFLASH_COMMANDS.GET_NOR_INFO, "GET_NOR_INFO");
+      if (data.byteLength < 16) throw new Error("NOR information is truncated.");
+      return {
+        type: readU32le(data, 0),
+        pageSize: readU32le(data, 4),
+        availableSize: Number(readU64le(data, 8))
+      };
+    } catch (error) {
+      return { error: error.message, type: 0 };
+    }
+  }
+
+  async getUfsInfo() {
+    try {
+      const data = await this.getDeviceControlData(XFLASH_COMMANDS.GET_UFS_INFO, "GET_UFS_INFO");
+      if (data.byteLength < 24 + 16) throw new Error("UFS information is truncated.");
+      let offset = 0;
+      const type = readU32le(data, offset); offset += 4;
+      const blockSize = readU32le(data, offset); offset += 4;
+      const lu2Size = Number(readU64le(data, offset)); offset += 8;
+      const lu1Size = Number(readU64le(data, offset)); offset += 8;
+      const lu0Size = Number(readU64le(data, offset)); offset += 8;
+      return {
+        type, blockSize, lu2Size, lu1Size, lu0Size,
+        cid: data.slice(offset, offset + 16),
+        firmwareVersion: data.slice(offset + 22, offset + 26),
+        serial: data.slice(offset + 30, offset + 42)
+      };
+    } catch (error) {
+      return { error: error.message, type: 0 };
+    }
+  }
+
+  async getStorageInfo() {
+    const [ram, emmc, nand, nor, ufs] = await Promise.all([
+      this.getRamInfo(), this.getEmmcInfo(), this.getNandInfo(), this.getNorInfo(), this.getUfsInfo()
+    ]);
+    let flashType = null;
+    let flashSize = 0;
+    if (emmc.type) {
+      flashType = "emmc";
+      flashSize = emmc.userSize;
+    } else if (ufs.type) {
+      flashType = "ufs";
+      flashSize = ufs.lu0Size;
+    } else if (nand.type) {
+      flashType = "nand";
+      flashSize = nand.totalSize;
+    } else if (nor.type) {
+      flashType = "nor";
+      flashSize = nor.availableSize;
+    }
+    if (!flashType) throw new Error("DA Stage 2 did not report a supported storage device.");
+    return { flashType, flashSize, ram, emmc, nand, nor, ufs };
+  }
+
+  resolveStorage(partition = "user", requestedLength = 0) {
+    if (!this.storage) throw new Error("Storage information is not available.");
+    const type = this.storage.flashType;
+    const len = Number(requestedLength);
+    if (!Number.isSafeInteger(len) || len < 0) throw new Error("Invalid transfer length.");
+
+    if (type === "emmc") {
+      const emmc = this.storage.emmc;
+      const map = {
+        user: [XFLASH_STORAGE.EMMC, XFLASH_PARTITIONS.EMMC_USER, emmc.userSize],
+        boot1: [XFLASH_STORAGE.EMMC, XFLASH_PARTITIONS.EMMC_BOOT1, emmc.boot1Size],
+        boot2: [XFLASH_STORAGE.EMMC, XFLASH_PARTITIONS.EMMC_BOOT2, emmc.boot2Size],
+        rpmb: [XFLASH_STORAGE.EMMC, XFLASH_PARTITIONS.EMMC_RPMB, emmc.rpmbSize],
+        gp1: [XFLASH_STORAGE.EMMC, XFLASH_PARTITIONS.EMMC_GP1, emmc.gp1Size],
+        gp2: [XFLASH_STORAGE.EMMC, XFLASH_PARTITIONS.EMMC_GP2, emmc.gp2Size],
+        gp3: [XFLASH_STORAGE.EMMC, XFLASH_PARTITIONS.EMMC_GP3, emmc.gp3Size],
+        gp4: [XFLASH_STORAGE.EMMC, XFLASH_PARTITIONS.EMMC_GP4, emmc.gp4Size]
+      };
+      const result = map[partition];
+      if (!result) throw new Error("Unsupported eMMC partition: " + partition);
+      if (!result[2] && partition !== "rpmb") throw new Error("The selected eMMC partition has zero capacity.");
+      return { storage: result[0], partType: result[1], capacity: result[2], length: len ? Math.min(len, result[2]) : result[2] };
+    }
+
+    if (type === "ufs") {
+      const ufs = this.storage.ufs;
+      const map = {
+        user: [XFLASH_PARTITIONS.UFS_USER, ufs.lu0Size],
+        lu0: [XFLASH_PARTITIONS.UFS_USER, ufs.lu0Size],
+        boot1: [XFLASH_PARTITIONS.UFS_BOOT1, ufs.lu1Size],
+        lu1: [XFLASH_PARTITIONS.UFS_BOOT1, ufs.lu1Size],
+        boot2: [XFLASH_PARTITIONS.UFS_BOOT2, ufs.lu2Size],
+        lu2: [XFLASH_PARTITIONS.UFS_BOOT2, ufs.lu2Size],
+        rpmb: [XFLASH_PARTITIONS.UFS_RPMB, ufs.lu3Size || 0],
+        lu3: [XFLASH_PARTITIONS.UFS_RPMB, ufs.lu3Size || 0]
+      };
+      const result = map[partition];
+      if (!result) throw new Error("Unsupported UFS logical unit: " + partition);
+      return { storage: XFLASH_STORAGE.UFS, partType: result[0], capacity: result[1], length: len ? Math.min(len, result[1]) : result[1] };
+    }
+
+    if (type === "nand") {
+      return { storage: XFLASH_STORAGE.NAND, partType: XFLASH_PARTITIONS.EMMC_USER, capacity: this.storage.nand.totalSize, length: len ? Math.min(len, this.storage.nand.totalSize) : this.storage.nand.totalSize };
+    }
+
+    if (type === "nor") {
+      return { storage: XFLASH_STORAGE.NOR, partType: XFLASH_PARTITIONS.EMMC_USER, capacity: this.storage.nor.availableSize, length: len ? Math.min(len, this.storage.nor.availableSize) : this.storage.nor.availableSize };
+    }
+
+    throw new Error("Unsupported storage type: " + type);
+  }
+
+  async beginRead(address, size, storage, partType) {
+    await this.sendValue(XFLASH_COMMANDS.READ_DATA);
+    await this.expectStatus(0, "READ_DATA");
+    const params = buildStorageParameters(storage, partType, address, size);
+    await this.sendParameters(params);
+    await this.expectStatus(0, "READ_DATA parameters");
+  }
+
+  async readFlash(options = {}) {
+    this.requireStage2();
+    const partition = options.partition || "user";
+    const address = Number(options.address ?? 0);
+    if (!Number.isSafeInteger(address) || address < 0) throw new Error("Invalid flash read address.");
+    const resolved = this.resolveStorage(partition, options.length);
+    const length = resolved.length;
+    if (!length || address + length > resolved.capacity) throw new Error("Read range exceeds the selected storage area.");
+    if (this.chip.security?.memoryReadAuth) {
+      throw new Error("The device reports memory-read authorization is required. Supply authorized authentication before reading.");
+    }
+
+    await this.beginRead(address, length, resolved.storage, resolved.partType);
+    const chunks = [];
+    let remaining = length;
+    let bytesRead = 0;
+    while (remaining > 0) {
+      const frame = await this.readFrame();
+      if (frame.data.byteLength === 4) {
+        const status = readU32le(frame.data);
+        if (status !== 0) throw new Error("Flash read stream failed with status 0x" + status.toString(16));
+        continue;
+      }
+      if (!frame.data.byteLength) throw new Error("Empty XFlash read data packet.");
+      chunks.push(frame.data);
+      await this.acknowledge(false);
+      bytesRead += frame.data.byteLength;
+      remaining -= frame.data.byteLength;
+      this.progress("Read " + bytesRead + " / " + length + " bytes…");
+      if (remaining < 0) throw new Error("XFlash returned more data than requested.");
+    }
+
+    const finalFrame = await this.readFrame();
+    if (finalFrame.data.byteLength !== 4 || readU32le(finalFrame.data) !== 0) {
+      throw new Error("XFlash read did not finish with a success status.");
+    }
+    return joinBytes(...chunks);
+  }
+
+  async writeFlash(options = {}) {
+    this.requireStage2();
+    if (options.confirmed !== true) throw new Error("Flash writes require explicit confirmation.");
+    if (this.chip.security?.memoryWriteAuth) {
+      throw new Error("The device reports memory-write authorization is required.");
+    }
+    const partition = options.partition || "user";
+    const address = Number(options.address ?? 0);
+    if (!Number.isSafeInteger(address) || address < 0) throw new Error("Invalid flash write address.");
+    const source = asBytes(options.data);
+    let length = Number(options.length ?? source.byteLength);
+    if (!Number.isSafeInteger(length) || length <= 0 || length > source.byteLength) {
+      throw new Error("Invalid flash write length.");
+    }
+    const resolved = this.resolveStorage(partition, length);
+    if (address + length > resolved.capacity) throw new Error("Write range exceeds the selected storage area.");
+    const paddedLength = Math.ceil(length / 512) * 512;
+    const padded = new Uint8Array(paddedLength);
+    padded.set(source.subarray(0, length));
+    const packetLength = this.packetLength.write || 0x10000;
+
+    await this.sendValue(XFLASH_COMMANDS.WRITE_DATA);
+    await this.expectStatus(0, "WRITE_DATA");
+    await this.sendParameters(buildStorageParameters(resolved.storage, resolved.partType, address, paddedLength));
+
+    let offset = 0;
+    while (offset < padded.byteLength) {
+      const end = Math.min(offset + packetLength, padded.byteLength);
+      const chunk = padded.subarray(offset, end);
+      const params = [u32le(0), u32le(sum16(chunk)), chunk];
+      await this.sendParameters(params);
+      offset = end;
+      this.progress("Written " + offset + " / " + padded.byteLength + " bytes…");
+    }
+
+    const status = await this.readStatus();
+    if (status !== 0) throw new Error("Flash write failed with status 0x" + status.toString(16));
+    await this.sendDeviceControl(XFLASH_COMMANDS.CC_OPTIONAL_DOWNLOAD_ACT);
+    const activationStatus = await this.readStatus();
+    if (activationStatus !== 0) throw new Error("Download activation failed with status 0x" + activationStatus.toString(16));
+    return { bytesWritten: length, paddedBytes: paddedLength };
+  }
+
+  async eraseFlash(options = {}) {
+    this.requireStage2();
+    if (options.confirmed !== true) throw new Error("Flash erasure requires explicit confirmation.");
+    if (this.chip.security?.memoryWriteAuth) {
+      throw new Error("The device reports memory-write authorization is required.");
+    }
+    const partition = options.partition || "user";
+    const address = Number(options.address ?? 0);
+    const length = Number(options.length);
+    if (!Number.isSafeInteger(address) || address < 0 ||
+        !Number.isSafeInteger(length) || length <= 0 || (address % 512) || (length % 512)) {
+      throw new Error("Erase range must use positive 512-byte aligned address and length values.");
+    }
+    const resolved = this.resolveStorage(partition, length);
+    if (address + length > resolved.capacity) throw new Error("Erase range exceeds the selected storage area.");
+
+    await this.sendValue(XFLASH_COMMANDS.FORMAT);
+    await this.expectStatus(0, "FORMAT");
+    await this.sendParameters(buildStorageParameters(resolved.storage, resolved.partType, address, length));
+    let status = await this.readStatus();
+    let loops = 0;
+    while (status === 0x40040004) {
+      if (++loops > 120) throw new Error("Erase operation exceeded the progress safety limit.");
+      const progressStatus = await this.readStatus();
+      if (progressStatus > 0 && progressStatus < 10000) await delay(Math.min(progressStatus, 3000));
+      status = await this.acknowledge(true);
+    }
+    if (status !== 0x40040005) {
+      throw new Error("Flash erase did not complete successfully. Status: 0x" + status.toString(16));
+    }
+    return { bytesErased: length };
+  }
+
+  requireStage2() {
+    if (!this.stage2Ready) throw new Error("DA Stage 2 is not ready.");
+    if (!this.storage) throw new Error("Storage information is missing.");
+  }
+}
+
+function validateRegion(region, totalSize, label) {
+  if (!region || !Number.isInteger(region.bufferOffset) || !Number.isInteger(region.length) ||
+      !Number.isInteger(region.startAddress) || !Number.isInteger(region.signatureLength) ||
+      region.bufferOffset < 0 || region.length <= 0 || region.bufferOffset + region.length > totalSize ||
+      region.signatureLength < 0 || region.signatureLength > region.length) {
+    throw new Error(label + " metadata is invalid.");
+  }
+}
+
+function buildStorageParameters(storage, partType, address, length) {
+  const params = new Uint8Array(48);
+  const view = new DataView(params.buffer);
+  view.setUint32(0, storage, true);
+  view.setUint32(4, partType, true);
+  view.setBigUint64(8, BigInt(address), true);
+  view.setBigUint64(16, BigInt(length), true);
+  for (let offset = 24; offset < 48; offset += 4) view.setUint32(offset, 0, true);
+  return params;
+}
+
+function parseRamInfo32(data, offset) {
+  return {
+    type: readU32le(data, offset),
+    baseAddress: readU32le(data, offset + 4),
+    size: readU32le(data, offset + 8)
+  };
+}
+
+function parseRamInfo64(data, offset) {
+  return {
+    type: Number(readU64le(data, offset)),
+    baseAddress: Number(readU64le(data, offset + 8)),
+    size: Number(readU64le(data, offset + 16))
+  };
+}
+
+function hex(value) {
+  return "0x" + Number(value).toString(16).toUpperCase().padStart(6, "0");
+}

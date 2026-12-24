@@ -765,6 +765,9 @@ function resetView() {
 async function disconnect() {
   const device = activeDevice;
   try {
+    if (autoDaResult?.preloader?.transport) {
+      try { await autoDaResult.preloader.transport.close(); } catch {}
+    }
     await closeDevice(device);
     addLog("USB device disconnected.");
     showToast("Device disconnected.");

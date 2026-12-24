@@ -1,11 +1,12 @@
-import { scanBundledDaFiles, downloadDaFile } from "./da/da-catalog.js";
+import { findCompatibleDa } from "./da/da-catalog.js";
 import { formatDaEntry } from "./da/da-parser.js";
 
 import {
   closeDevice,
   isWebUsbSupported,
   openAndInspect,
-  requestMtkDevice
+  requestMtkDevice,
+  runBromHandshake
 } from "./usb.js";
 
 const connectView = document.querySelector("#connect-view");
@@ -26,6 +27,8 @@ let activeInfo = null;
 let toastTimer = null;
 let currentView = "overview";
 let logLines = [];
+let autoDaState = "Waiting for BROM connection.";
+let autoDaResult = null;
 
 function showToast(message) {
   toast.textContent = message;
@@ -106,21 +109,25 @@ function overviewMarkup() {
 }
 
 function executeDaMarkup() {
+  const chip = autoDaResult?.chip;
+  const selected = autoDaResult?.selection;
   return `
     <article class="info-card" style="margin-top:16px">
-      <h2>Universal MediaTek DA</h2>
-      <p>Load the six DA binaries bundled in this MTKWeb repository. The browser reads each file from the loaders directory and parses its chipset metadata.</p>
-      <div class="action-row">
-        <button id="scan-da-button" class="button button-primary" type="button">Scan bundled DA files</button>
-        <select id="da-loader-select" aria-label="Select DA loader" disabled>
-          <option value="">Check files first</option>
-        </select>
-        <button id="download-da-button" class="button button-secondary" type="button" disabled>Load &amp; parse DA</button>
-        <button id="execute-da-button" class="button button-secondary" type="button" disabled>Execute DA</button>
-      </div>
-      <div id="da-file-status" class="safety-note" aria-live="polite">Bundled DA files have not been scanned yet.</div>
-      <pre id="da-metadata-output" class="descriptor-output" aria-live="polite">No DA metadata loaded.</pre>
-      <p class="safety-note">This stage only downloads and parses DA metadata in browser memory. Automatic chip matching requires a real BROM handshake; DA upload and execution are not implemented yet.</p>
+      <h2>Automatic Download Agent</h2>
+      <p>MTKWeb starts BROM synchronization and DA compatibility analysis automatically when a BROM device is connected.</p>
+      <div id="auto-da-status" class="safety-note" aria-live="polite">${escapeHTML(autoDaState)}</div>
+      ${chip ? `
+        <div class="info-pair"><span>HW Code</span><strong>0x${chip.hwCode.toString(16).toUpperCase()}</strong></div>
+        <div class="info-pair"><span>HW Version</span><strong>0x${chip.hwVersion.toString(16).toUpperCase()}</strong></div>
+        <div class="info-pair"><span>HW SubCode</span><strong>0x${chip.hwSubCode.toString(16).toUpperCase()}</strong></div>
+        <div class="info-pair"><span>SW Version</span><strong>0x${chip.swVersion.toString(16).toUpperCase()}</strong></div>
+      ` : ""}
+      ${selected ? `
+        <div class="info-pair"><span>Selected DA</span><strong>${escapeHTML(selected.loader.name)}</strong></div>
+        <div class="info-pair"><span>DA entry</span><strong>#${selected.entry.index}</strong></div>
+        <div class="info-pair"><span>Matching entries</span><strong>${selected.candidateCount}</strong></div>
+      ` : ""}
+      <p class="safety-note">This build performs BROM synchronization, chip identification and DA selection only. DA upload and execution are not implemented; no DA bytes are sent to the phone.</p>
     </article>
   `;
 }
@@ -166,7 +173,7 @@ function featureMarkup(view) {
     }
   };
   const section = sections[view];
-  if (view === "tools") return keepBromMarkup() + executeDaMarkup() + `
+  if (view === "tools") return executeDaMarkup() + `
     <div class="placeholder-card" style="margin-top:16px">
       <h2>Other tools</h2>
       <p>These utilities remain unavailable until their protocols are implemented and tested.</p>
@@ -194,115 +201,6 @@ function featureMarkup(view) {
     </div>`;
 }
 
-
-let keepBromEnabled = false;
-let bromMonitorStatus = "Not monitoring";
-
-function updateBromMonitorStatus(message, kind = "idle") {
-  bromMonitorStatus = message;
-  const status = document.querySelector("#brom-monitor-status");
-  if (status) {
-    status.textContent = message;
-    status.className = "state state-" + kind;
-  }
-}
-
-function keepBromMarkup() {
-  return `
-    <article class="info-card">
-      <h2>Keep BROM session</h2>
-      <p class="tool-card p">Monitor the BROM USB connection and reopen it if the same BROM device disconnects and appears again. This does not force the phone to remain in BROM mode.</p>
-      <div class="info-pair"><span>Monitor</span><strong id="brom-monitor-status" class="state state-idle">${escapeHTML(bromMonitorStatus)}</strong></div>
-      <div class="action-row">
-        <button id="brom-monitor-toggle" class="button ${keepBromEnabled ? "button-secondary" : "button-primary"}" type="button">${keepBromEnabled ? "Stop monitoring" : "Start monitoring"}</button>
-      </div>
-      <p class="safety-note">Safe mode: no BROM commands, DA upload, flash read/write, erase or reset are sent. A device that changes to Preloader will not be forced back into BROM.</p>
-    </article>
-  `;
-}
-
-async function startBromMonitor() {
-  keepBromEnabled = true;
-  updateBromMonitorStatus("Monitoring BROM connection", "connected");
-  addLog("Keep BROM monitor enabled.");
-
-  if (activeDevice?.vendorId === 0x0e8d && activeDevice?.productId === 0x0003) {
-    updateBromMonitorStatus("BROM connected · monitoring", "connected");
-    return;
-  }
-
-  try {
-    const devices = await navigator.usb.getDevices();
-    const brom = devices.find(device => device.vendorId === 0x0e8d && device.productId === 0x0003);
-    if (brom) {
-      if (!brom.opened) await brom.open();
-      activeDevice = brom;
-      activeInfo = describeDeviceForManager(brom);
-      addLog("Keep BROM monitor attached to an already-authorized BROM device.");
-      updateBromMonitorStatus("BROM connected · monitoring", "connected");
-      renderDevice(activeInfo);
-    } else {
-      updateBromMonitorStatus("Waiting for BROM device", "working");
-    }
-  } catch (error) {
-    updateBromMonitorStatus("Monitor error: " + error.message, "error");
-    addLog("Keep BROM monitor error: " + error.message);
-  }
-}
-
-function describeDeviceForManager(device) {
-  return {
-    vendorId: "0x" + device.vendorId.toString(16).toUpperCase().padStart(4, "0"),
-    productId: "0x" + device.productId.toString(16).toUpperCase().padStart(4, "0"),
-    productName: device.productName || "Unknown USB device",
-    manufacturerName: device.manufacturerName || "Unknown manufacturer",
-    serialNumber: device.serialNumber || "Not provided",
-    mode: device.productId === 0x0003 ? "BROM" : "Preloader",
-    configurations: device.configurations.map(configuration => ({
-      configurationValue: configuration.configurationValue,
-      interfaces: configuration.interfaces.map(iface => ({
-        interfaceNumber: iface.interfaceNumber,
-        alternates: iface.alternates.map(alternate => ({
-          alternateSetting: alternate.alternateSetting,
-          interfaceClass: "0x" + alternate.interfaceClass.toString(16).toUpperCase().padStart(2, "0"),
-          interfaceSubclass: "0x" + alternate.interfaceSubclass.toString(16).toUpperCase().padStart(2, "0"),
-          interfaceProtocol: "0x" + alternate.interfaceProtocol.toString(16).toUpperCase().padStart(2, "0"),
-          endpoints: alternate.endpoints.map(endpoint => ({
-            endpointNumber: endpoint.endpointNumber,
-            direction: endpoint.direction,
-            type: endpoint.type,
-            packetSize: endpoint.packetSize
-          }))
-        }))
-      }))
-    }))
-  };
-}
-
-async function handleBromReconnect(device) {
-  if (!keepBromEnabled || device.vendorId !== 0x0e8d || device.productId !== 0x0003) return;
-  try {
-    updateBromMonitorStatus("BROM detected · reopening USB", "working");
-    if (!device.opened) await device.open();
-    activeDevice = device;
-    activeInfo = describeDeviceForManager(device);
-    renderDevice(activeInfo);
-    sidebarDeviceId.textContent = activeInfo.vendorId + " · " + activeInfo.productId;
-    setState("BROM · USB connected", "connected");
-    updateBromMonitorStatus("BROM reconnected · monitoring", "connected");
-    addLog("BROM device reappeared and USB session reopened.");
-    if (!managerView.hidden) renderManager(currentView);
-  } catch (error) {
-    updateBromMonitorStatus("Reconnect failed: " + error.message, "error");
-    addLog("BROM reconnect failed: " + error.message);
-  }
-}
-
-function stopBromMonitor() {
-  keepBromEnabled = false;
-  updateBromMonitorStatus("Monitoring stopped", "idle");
-  addLog("Keep BROM monitor disabled.");
-}
 
 function logsMarkup() {
   const usbDump = activeInfo ? JSON.stringify(activeInfo.configurations, null, 2) : "";
@@ -413,6 +311,27 @@ function renderManager(view = "overview") {
   }
 }
 
+async function autoInitializeBrom(device) {
+  autoDaResult = null;
+  autoDaState = "BROM detected. Starting protocol handshake…";
+  addLog(autoDaState);
+  if (!managerView.hidden) renderManager("tools");
+  try {
+    const protocol = await runBromHandshake(device);
+    addLog("BROM handshake successful on interface " + protocol.interfaceNumber + ".");
+    autoDaState = "BROM handshake successful. Reading chip identifiers…";
+    if (!managerView.hidden) renderManager("tools");
+    const selection = await findCompatibleDa(protocol.chip);
+    autoDaResult = { chip: protocol.chip, selection };
+    autoDaState = "Chip identified. Compatible DA selected automatically. DA transfer is not implemented in this build.";
+    addLog("Chip HW " + protocol.chip.hwCode.toString(16) + " identified; selected " + selection.loader.name + " entry #" + selection.entry.index + ".");
+  } catch (error) {
+    autoDaState = "Automatic DA preparation failed: " + error.message;
+    addLog(autoDaState);
+  }
+  if (!managerView.hidden) renderManager(currentView);
+}
+
 function showManager(info) {
   connectView.hidden = true;
   managerView.hidden = false;
@@ -433,7 +352,6 @@ function resetView() {
 }
 
 async function disconnect() {
-  if (keepBromEnabled) stopBromMonitor();
   const device = activeDevice;
   try {
     await closeDevice(device);
@@ -474,7 +392,12 @@ connectButton.addEventListener("click", async () => {
     if (device.vendorId === 0x0e8d) {
       setState(info.mode + " · USB connected", "connected");
       showManager(info);
-      showToast("MediaTek USB device connected. BROM handshake is still pending.");
+      if (device.productId === 0x0003) {
+        await autoInitializeBrom(device);
+      } else {
+        autoDaState = "Preloader detected. Connect the device in BROM mode to start automatic DA analysis.";
+      }
+      showToast("MediaTek USB device connected.");
     } else {
       setState(info.mode + " detected", "connected");
       showToast("USB device opened.");
@@ -496,23 +419,3 @@ document.querySelectorAll(".nav-button").forEach(button => {
   button.addEventListener("click", () => renderManager(button.dataset.view));
 });
 
-if (navigator.usb) {
-  navigator.usb.addEventListener("disconnect", event => {
-    if (activeDevice && event.device === activeDevice) {
-      addLog("USB device unplugged.");
-      activeDevice = null;
-      if (keepBromEnabled) {
-        setState("BROM disconnected · waiting", "working");
-        updateBromMonitorStatus("BROM disconnected · waiting to reconnect", "working");
-        showToast("BROM disconnected. Waiting for it to reappear.");
-      } else {
-        resetView();
-        showToast("The USB device was unplugged.");
-      }
-    }
-  });
-
-  navigator.usb.addEventListener("connect", event => {
-    if (keepBromEnabled) handleBromReconnect(event.device);
-  });
-}

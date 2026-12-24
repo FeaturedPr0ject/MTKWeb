@@ -710,8 +710,6 @@ export class MtkXFlash {
     const status = await this.readStatus();
     if (status !== 0) throw new Error("Flash write failed with status 0x" + status.toString(16));
     await this.sendDeviceControl(XFLASH_COMMANDS.CC_OPTIONAL_DOWNLOAD_ACT);
-    const activationStatus = await this.readStatus();
-    if (activationStatus !== 0) throw new Error("Download activation failed with status 0x" + activationStatus.toString(16));
     return { bytesWritten: length, paddedBytes: paddedLength };
   }
 

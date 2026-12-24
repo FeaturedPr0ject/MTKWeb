@@ -536,7 +536,10 @@ export class MtkPreloader {
 
   async sendDa(address, size, signatureLength, data) {
     if (!this.initialized) throw new Error("Preloader must be initialized before sending a DA.");
-    if (this.info.security.sla ||
+    if (this.info.security.configurationKnown !== true) {
+      throw new Error("Target security configuration is unknown. DA transfer is blocked until protection status can be verified.");
+    }
+    if (this.info.security.sbc || this.info.security.sla ||
         (this.info.security.daa && !this.info.security.daaAuthenticated) ||
         (this.info.security.certificateRequired && !this.info.security.certificateAccepted)) {
       throw new Error("This device reports SLA/DAA protection. Provide valid authorized authentication material before DA transfer.");

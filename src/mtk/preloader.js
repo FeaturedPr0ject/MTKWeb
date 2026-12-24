@@ -380,6 +380,8 @@ export class MtkPreloader {
     chip.reportedHwVersion = versions.hwVersion;
     chip.hwVersion = versions.hwVersion || hwVersion;
     chip.swVersion = versions.swVersion;
+    chip.hwSwVersionReadError = versions.error || null;
+    chip.hwSwVersionReadOk = !versions.error;
     chip.isIot = isIot || chip.iot === true || hwCode === 0x6261;
 
     let meid = null;

@@ -10,6 +10,7 @@ export const DA_FILES = [
 ];
 
 const BASE_URL = new URL("../../loaders/", import.meta.url);
+const daCache = new Map();
 
 export async function scanBundledDaFiles() {
   const results = await Promise.all(DA_FILES.map(async name => {
@@ -29,51 +30,59 @@ export async function scanBundledDaFiles() {
 
 export async function downloadDaFile(name) {
   if (!DA_FILES.includes(name)) throw new Error("Unknown bundled DA file.");
+  if (daCache.has(name)) return daCache.get(name);
   const url = new URL(name, BASE_URL);
   const response = await fetch(url, { cache: "force-cache" });
   if (!response.ok) throw new Error("Bundled DA download failed: HTTP " + response.status);
   const bytes = await response.arrayBuffer();
   if (!bytes.byteLength) throw new Error("DA file is empty.");
   const metadata = parseDaFile(bytes, name);
-  return { name, bytes, metadata };
+  const result = { name, bytes, metadata };
+  daCache.set(name, result);
+  return result;
 }
 
 
-export async function findCompatibleDa(chip) {
+export async function findCompatibleDa(chip, onProgress = () => {}) {
   if (!chip || !Number.isInteger(chip.hwCode)) throw new Error("Chip identifiers are missing.");
-  const files = await scanBundledDaFiles();
-  const available = files.filter(file => file.available);
-  if (!available.length) throw new Error("No bundled DA files were found in loaders/.");
-
   const effectiveHwVersion = chip.reportedHwVersion ?? chip.hwVersion;
-  const parsed = [];
   const failures = [];
-  for (const file of available) {
+  let completed = 0;
+  onProgress("Downloading and checking " + DA_FILES.length + " bundled DA files…");
+  const results = await Promise.all(DA_FILES.map(async name => {
     try {
-      parsed.push(await downloadDaFile(file.name));
+      const loader = await downloadDaFile(name);
+      completed++;
+      onProgress("Checked " + completed + "/" + DA_FILES.length + " DA files…");
+      return loader;
     } catch (error) {
-      failures.push(file.name + ": " + error.message);
+      completed++;
+      failures.push(name + ": " + error.message);
+      onProgress("Checked " + completed + "/" + DA_FILES.length + " DA files…");
+      return null;
     }
-  }
-
+  }));
+  const parsed = results.filter(Boolean);
   const candidates = [];
   for (const loader of parsed) {
     for (const entry of loader.metadata.entries) {
       if (entry.hwCode !== chip.hwCode) continue;
+      if (entry.hwSubCode !== chip.hwSubCode && chip.hwSubCode !== 0) continue;
       if (entry.hwVersion > effectiveHwVersion && effectiveHwVersion !== 0) continue;
       if (entry.swVersion > chip.swVersion && chip.swVersion !== 0) continue;
       candidates.push({ loader, entry });
     }
   }
   candidates.sort((a, b) =>
+    Number(b.entry.hwSubCode === chip.hwSubCode) - Number(a.entry.hwSubCode === chip.hwSubCode) ||
     b.entry.hwVersion - a.entry.hwVersion ||
-    b.entry.swVersion - a.entry.swVersion ||
-    Number(b.entry.hwSubCode === chip.hwSubCode) - Number(a.entry.hwSubCode === chip.hwSubCode)
+    b.entry.swVersion - a.entry.swVersion
   );
   if (!candidates.length) {
-    const detail = failures.length ? " Parse errors: " + failures.join(" | ") : "";
-    throw new Error("No compatible DA entry found for HW " + hex(chip.hwCode) +
-      ", HWVer " + hex(chip.hwVersion) + ", SWVer " + hex(chip.swVersion) + "." + detail);
+    const detail = failures.length ? " File errors: " + failures.join(" | ") : "";
+    throw new Error("No exact compatible DA entry found for HW " + hex(chip.hwCode) +
+      ", SubCode " + hex(chip.hwSubCode) + ", HWVer " + hex(effectiveHwVersion) +
+      ", SWVer " + hex(chip.swVersion) + "." + detail);
   }
   return { ...candidates[0], candidateCount: candidates.length, scannedFiles: parsed.length };
 }

@@ -126,6 +126,8 @@ function executeDaMarkup() {
         <div class="info-pair"><span>HW Version</span><strong>0x${chip.hwVersion.toString(16).toUpperCase()}</strong></div>
         <div class="info-pair"><span>HW SubCode</span><strong>0x${chip.hwSubCode.toString(16).toUpperCase()}</strong></div>
         <div class="info-pair"><span>SW Version</span><strong>0x${chip.swVersion.toString(16).toUpperCase()}</strong></div>
+        <div class="info-pair"><span>HW/SW version query</span><strong>${chip.hwSwVersionReadOk === false ? "Failed" : "Completed"}</strong></div>
+        ${chip.hwSwVersionReadError ? `<p class="safety-note">HW/SW version query: ${escapeHTML(chip.hwSwVersionReadError)}</p>` : ""}
         <div class="info-pair"><span>DA mode</span><strong>${escapeHTML(chip.effectiveDaMode || chip.damode || "Unknown")}</strong></div>
         <div class="info-pair"><span>Preloader XFlash capability</span><strong>${chip.preloaderCapabilities?.xflashSupport ? "Supported" : chip.preloaderCapabilities?.error ? "Unknown" : "Not advertised"}</strong></div>
       ` : ""}
@@ -416,16 +418,19 @@ async function autoInitializeBrom(device) {
       : "Preloader initialized. BROM transition is the next step.";
     renderManager("tools");
 
+    autoDaResult = { chip, selection: null, preloader, initialized };
     const selection = await findCompatibleDa(chip, message => {
       autoDaState = message;
       addLog(message);
       if (!managerView.hidden) renderManager("tools");
     });
-    autoDaResult = { chip, selection, preloader, initialized };
+    autoDaResult.selection = selection;
     autoDaState = "Chip profile and security data loaded. Compatible DA selected; DA Stage 1 has not been sent.";
     addLog(autoDaState);
   } catch (error) {
-    autoDaState = "MTK initialization failed: " + error.message;
+    autoDaState = preloader?.initialized
+      ? "DA scan failed: " + error.message
+      : "MTK initialization failed: " + error.message;
     addLog(autoDaState);
   }
   if (!managerView.hidden) renderManager(currentView);

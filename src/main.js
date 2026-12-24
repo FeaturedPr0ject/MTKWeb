@@ -195,11 +195,30 @@ function executeDaMarkup() {
 
 function xflashOperationMarkup(view) {
   const xflash = autoDaResult?.xflash;
+  const selectedVersion = autoDaResult?.selection?.loader?.metadata?.version;
+  const daMode = autoDaResult?.chip?.effectiveDaMode || autoDaResult?.chip?.damode || "Unknown";
+
+  if (selectedVersion === "V6" || daMode === "XML") {
+    return `
+      <div class="placeholder-card">
+        <h2>XML DA mode is not ported yet</h2>
+        <p>The selected loader uses the MTK XML/V6 protocol. The current flash engine only implements XFlash and will not send XML commands.</p>
+      </div>`;
+  }
+
+  if (daMode !== "XFLASH") {
+    return `
+      <div class="placeholder-card">
+        <h2>${escapeHTML(daMode)} DA mode is not ported yet</h2>
+        <p>Read, write and erase are currently connected only to the XFlash DA engine. Legacy DA support has not been implemented yet.</p>
+      </div>`;
+  }
+
   if (!xflash?.stage2Ready) {
     return `
       <div class="placeholder-card">
-        <h2>DA Stage 2 required</h2>
-        <p>Connect in BROM, initialize the matching DA, and finish Stage 2 before using flash commands.</p>
+        <h2>XFlash DA Stage 2 required</h2>
+        <p>Initialize the matching XFlash DA in Tools, then return here to use raw-range and GPT-aware flash operations.</p>
       </div>`;
   }
 

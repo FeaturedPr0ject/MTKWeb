@@ -600,7 +600,13 @@ async function runXflashDa() {
 
     autoDaState = "Initializing DA Stage 2…";
     addLog(autoDaState);
-    const result = await xflash.bootStage2({\n      emiData: bundledEmi?.data || null,\n      resolveEmi: ({ cid }) => findBundledEmiByCid(cid, message => {\n        autoDaState = message;\n        addLog(message);\n      })\n    });
+    const result = await xflash.bootStage2({
+      emiData: bundledEmi?.data || null,
+      resolveEmi: ({ cid }) => findBundledEmiByCid(cid, message => {
+        autoDaState = message;
+        addLog(message);
+      })
+    });
     autoDaResult.xflash = xflash;
     autoDaState = "DA Stage 2 ready. Storage: " + result.storage.flashType.toUpperCase() +
       ", capacity " + (result.storage.flashSize / 1073741824).toFixed(2) + " GiB.";

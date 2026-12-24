@@ -3,53 +3,73 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#10120f">
+  <meta name="theme-color" content="#ffffff">
   <title>MTKWeb</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./style.css">
   <script type="module" src="./src/main.js"></script>
 </head>
 <body>
   <main class="app-shell">
-    <header class="topbar">
-      <a class="brand" href="./" aria-label="MTKWeb home">MTKWEB<span class="brand-mark"> / USB TOOLKIT</span></a>
-      <span class="build-tag">JAVASCRIPT PORT <span>PREVIEW</span></span>
-    </header>
-
-    <section class="hero">
-      <div class="eyebrow"><span class="live-dot"></span> BROM CONNECTION / 01</div>
-      <h1>Connect your<br><span>MediaTek device.</span></h1>
-      <p>Inspect a connected MediaTek USB device directly from this browser. This preview reads USB descriptors only. It does not send BROM commands or modify device storage.</p>
-      <div class="button-row">
-        <button id="connect-button" class="button button-primary">CONNECT DEVICE <span>↗</span></button>
-        <button id="disconnect-button" class="button button-secondary" disabled>DISCONNECT</button>
+    <section id="connect-view" class="connect-view">
+      <div class="connection-mark" aria-hidden="true">
+        <svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="21"></circle><path d="M24 13v22M13 24h22"></path></svg>
       </div>
-      <p class="support-note" id="browser-support">Checking WebUSB support…</p>
+      <p class="eyebrow">MEDIATEK · WEBUSB</p>
+      <h1>Connect device</h1>
+      <p class="intro">Connect a MediaTek device in BROM mode, then allow USB access in your browser.</p>
+      <div class="action-row">
+        <button id="connect-button" class="button button-primary">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M12 7v10M7 12h10"></path></svg>
+          <span>Connect device</span>
+        </button>
+        <button id="disconnect-button" class="button button-secondary" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M8 8l8 8M16 8l-8 8"></path></svg>
+          <span>Disconnect</span>
+        </button>
+      </div>
+      <p id="browser-support" class="support-note">Checking WebUSB support…</p>
+      <div class="connection-card">
+        <div class="card-line"><span>Connection</span><strong id="device-state" class="state state-idle">Not connected</strong></div>
+        <div id="device-summary" class="empty-state">No device selected.</div>
+      </div>
+      <p class="safety-note">USB detection only at this stage. No storage is read or modified.</p>
     </section>
 
-    <section class="content-grid">
-      <article class="panel device-panel">
-        <div class="panel-heading">
-          <div><div class="eyebrow">01 / DEVICE</div><h2>Connection status</h2></div>
-          <span id="device-state" class="state state-idle">Not connected</span>
+    <section id="manager-view" class="manager-view" hidden>
+      <aside class="sidebar">
+        <div class="sidebar-heading">
+          <span class="sidebar-symbol"><svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="14"></circle><path d="M16 8v16M8 16h16"></path></svg></span>
+          <div><strong>Device manager</strong><small>MediaTek interface</small></div>
         </div>
-        <div id="device-summary" class="empty-state">No device selected yet.</div>
-      </article>
-
-      <article class="panel">
-        <div class="panel-heading">
-          <div><div class="eyebrow">02 / USB DATA</div><h2>Interfaces &amp; endpoints</h2></div>
-          <span class="panel-index">JSON</span>
+        <nav class="manager-nav" aria-label="Device management">
+          <button class="nav-button active" data-view="overview"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="2"></rect><rect x="13" y="3" width="8" height="5" rx="2"></rect><rect x="13" y="10" width="8" height="11" rx="2"></rect><rect x="3" y="13" width="8" height="8" rx="2"></rect></svg><span>Overview</span></button>
+          <button class="nav-button" data-view="read"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 20h16"></path></svg><span>Read flash</span></button>
+          <button class="nav-button" data-view="write"><svg viewBox="0 0 24 24"><path d="M12 21V9m-5 5 5-5 5 5M4 4h16"></path></svg><span>Write flash</span></button>
+          <button class="nav-button" data-view="erase"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13M10 11v5m4-5v5"></path></svg><span>Erase</span></button>
+          <button class="nav-button" data-view="tools"><svg viewBox="0 0 24 24"><path d="M14 6a5 5 0 0 0 6 6l-9 9-5-5 9-9a5 5 0 0 0-1-1z"></path><circle cx="7" cy="17" r="1"></circle></svg><span>Tools</span></button>
+          <button class="nav-button" data-view="logs"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"></path></svg><span>Logs</span></button>
+        </nav>
+        <div class="sidebar-bottom">
+          <span class="connected-indicator"></span>
+          <div><strong>USB device detected</strong><small id="sidebar-device-id">MediaTek · BROM PID</small></div>
+          <button id="sidebar-disconnect" class="icon-button" aria-label="Disconnect device" title="Disconnect">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><path d="M8 8l8 8M16 8l-8 8"></path></svg>
+          </button>
         </div>
-        <pre id="descriptor-output" class="code-output">Waiting for a device…</pre>
-      </article>
-    </section>
+      </aside>
 
-    <section class="notice">
-      <span class="notice-label">SAFETY MODE</span>
-      <span>Detection only. BROM handshake, DA upload, read, write, erase and format operations are not enabled in this preview.</span>
+      <section class="manager-content">
+        <div class="manager-topline">
+          <div><p class="eyebrow">MEDIATEK DEVICE</p><h1 id="view-title">Overview</h1></div>
+          <span class="state state-working">USB recognized · handshake pending</span>
+        </div>
+        <div id="manager-panel" class="manager-panel"></div>
+        <p class="manager-footnote">BROM handshake and DA communication are not implemented yet. Flash actions remain disabled to protect device data.</p>
+      </section>
     </section>
-
-    <footer><span>MTKWEB</span> · BROWSER-SIDE JAVASCRIPT · HTTPS OR LOCALHOST REQUIRED</footer>
   </main>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 </body>

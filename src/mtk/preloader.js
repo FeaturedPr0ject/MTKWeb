@@ -7,6 +7,7 @@ const CMD = {
   WRITE32: 0xd4,
   JUMP_DA: 0xd5,
   SEND_DA: 0xd7,
+  GET_PL_CAP: 0xfb,
   GET_TARGET_CONFIG: 0xd8,
   GET_ME_ID: 0xe1,
   GET_SOC_ID: 0xe7,
@@ -124,6 +125,23 @@ export class MtkPreloader {
       swVersion: view.getUint16(4, false),
       reserved: view.getUint16(6, false)
     };
+  }
+
+  async getPreloaderCapabilities() {
+    try {
+      const response = await this.transport.command(CMD.GET_PL_CAP, 8);
+      const view = new DataView(response.buffer, response.byteOffset, response.byteLength);
+      const cap0 = view.getUint32(0, false);
+      const cap1 = view.getUint32(4, false);
+      return {
+        raw: [cap0, cap1],
+        xflashSupport: Boolean(cap0 & 0x01),
+        meidSupport: Boolean(cap0 & 0x02),
+        socidSupport: Boolean(cap0 & 0x04)
+      };
+    } catch (error) {
+      return { raw: null, xflashSupport: false, meidSupport: false, socidSupport: false, error: error.message };
+    }
   }
 
   async readA2(address, count = 1) {
@@ -343,9 +361,10 @@ export class MtkPreloader {
 
     this.progress("Reading target security configuration…");
     const targetConfig = await this.getTargetConfig();
-    this.progress("Reading bootloader and BROM versions…");
+    this.progress("Reading bootloader, BROM and Preloader capabilities…");
     const bootloader = await this.getBootloaderVersion();
     const bromVersion = await this.getBromVersion();
+    const preloaderCapabilities = await this.getPreloaderCapabilities();
 
     let versions = { hwSubCode: 0, hwVersion, swVersion: 0, reserved: 0 };
     if (!isIot && hwCode !== 0x6261) {
@@ -377,7 +396,14 @@ export class MtkPreloader {
     if (chip.isIot) await this.initIotMode(chip, versions);
 
     this.info = {
-      chip,
+      chip: {
+        ...chip,
+        preloaderCapabilities,
+        effectiveDaMode: chip.damode === "XFLASH" ||
+          (preloaderCapabilities.xflashSupport && (bootloader.value ?? 0) > 1)
+          ? "XFLASH"
+          : chip.damode || "LEGACY"
+      },
       targetConfig,
       bootloaderVersion: bootloader.value,
       bromVersion,
@@ -385,6 +411,7 @@ export class MtkPreloader {
       meid,
       socid,
       security: {
+        configurationKnown: targetConfig.available === true,
         sbc: Boolean(targetConfig.sbc),
         sla: Boolean(targetConfig.sla),
         daa: Boolean(targetConfig.daa),

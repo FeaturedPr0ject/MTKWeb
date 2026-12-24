@@ -137,6 +137,22 @@ function executeDaMarkup() {
         <div class="info-pair"><span>DA entry</span><strong>#${selected.entry.index}</strong></div>
         <div class="info-pair"><span>Matching entries</span><strong>${selected.candidateCount}</strong></div>
       ` : ""}
+      ${chip?.security?.daa || chip?.security?.certificateRequired ? `
+        <div class="info-card" style="margin-top:14px">
+          <h3>Authorized authentication</h3>
+          <p>Only use signed authorization and certificate files supplied for this device. MTKWeb does not generate or bypass these credentials.</p>
+          ${chip.security.daa && !chip.security.daaAuthenticated ? `
+            <label for="mtk-auth-file">DA authorization file</label>
+            <input id="mtk-auth-file" type="file">
+          ` : ""}
+          ${chip.security.certificateRequired && !chip.security.certificateAccepted ? `
+            <label for="mtk-cert-file">Root certificate file</label>
+            <input id="mtk-cert-file" type="file">
+          ` : ""}
+          ${chip.security.sla ? `<p class="safety-note">SLA challenge handling is not ported. DA execution will remain blocked while SLA is required.</p>` : ""}
+          <button id="mtk-auth-button" class="button button-secondary" type="button">Send authorization files</button>
+        </div>
+      ` : ""}
       ${chip && (!chip.isBrom || !chip.meid) ? `
         <button id="crash-to-brom-button" class="button button-primary" type="button">Try MTKClient crash modes</button>
       ` : ""}
@@ -154,7 +170,12 @@ function executeDaMarkup() {
             <div class="info-pair"><span>Capacity</span><strong>${(autoDaResult.xflash.storage.flashSize / 1073741824).toFixed(2)} GiB</strong></div>
             <div class="info-pair"><span>Write packet</span><strong>${autoDaResult.xflash.packetLength.write} bytes</strong></div>
             <div class="info-pair"><span>Read packet</span><strong>${autoDaResult.xflash.packetLength.read} bytes</strong></div>
+            <div class="info-pair"><span>GPT partitions</span><strong>${autoDaResult.xflash.storage.gpt?.partitions.length ?? "Unavailable"}</strong></div>
+            ${autoDaResult.xflash.storage.gptError ? `<p class="safety-note">${escapeHTML(autoDaResult.xflash.storage.gptError)}</p>` : ""}
           ` : ""}
+          ${!autoDaResult?.xflash?.stage2Ready ? `
+            <button id="xflash-load-da-button" class="button button-primary" type="button">${autoDaResult?.xflash?.stage1Ready ? "Continue to DA Stage 2" : "Send DA Stage 1 and start Stage 2"}</button>
+          ` : `<p class="safety-note">DA Stage 2 is active. Use Read flash, Write flash, or Erase from the navigation.</p>`}
         </div>
       ` : ""}
       <p class="safety-note">Flash operations are available only after a verified XFlash Stage 2 session. Legacy and XML DA modes are handled separately.</p>
@@ -180,9 +201,16 @@ function xflashOperationMarkup(view) {
   const partitionOptions = partitions.map(name =>
     `<option value="${name}">${name.toUpperCase()}</option>`
   ).join("");
+  const gptOptions = xflash.storage.gpt?.partitions?.map((partition, index) =>
+    `<option value="${index}" data-start="${partition.startBytes}" data-size="${partition.sizeBytes}">${escapeHTML(partition.name)}</option>`
+  ).join("") || "";
+  const gptSelect = gptOptions
+    ? `<label for="xflash-gpt-partition">GPT partition (optional)</label><select id="xflash-gpt-partition"><option value="raw">Raw range</option>${gptOptions}</select>`
+    : "";
   const partitionSelect = `
     <label for="xflash-partition">Storage area</label>
-    <select id="xflash-partition">${partitionOptions}</select>`;
+    <select id="xflash-partition">${partitionOptions}</select>
+    ${gptSelect}`;
   const addressInput = `
     <label for="xflash-address">Start address (bytes)</label>
     <input id="xflash-address" type="number" min="0" step="512" value="0">`;

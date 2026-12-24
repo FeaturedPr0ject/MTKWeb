@@ -143,6 +143,19 @@ function featureMarkup(view) {
     }
   };
   const section = sections[view];
+  if (view === "tools") return keepBromMarkup() + `
+    <div class="placeholder-card" style="margin-top:16px">
+      <h2>Other tools</h2>
+      <p>These utilities remain unavailable until their protocols are implemented and tested.</p>
+    </div>
+    <div class="feature-grid" style="margin-top:16px">
+      ${section.cards.map(([title, description]) => `
+        <article class="tool-card">
+          <h2>${title}</h2>
+          <p>${description}</p>
+          <button class="button button-secondary" type="button" disabled>Not available yet</button>
+        </article>`).join("")}
+    </div>`;
   return `
     <div class="placeholder-card">
       <h2>${section.title}</h2>
@@ -156,6 +169,116 @@ function featureMarkup(view) {
           <button class="button button-secondary" type="button" disabled>Not available yet</button>
         </article>`).join("")}
     </div>`;
+}
+
+
+let keepBromEnabled = false;
+let bromMonitorStatus = "Not monitoring";
+
+function updateBromMonitorStatus(message, kind = "idle") {
+  bromMonitorStatus = message;
+  const status = document.querySelector("#brom-monitor-status");
+  if (status) {
+    status.textContent = message;
+    status.className = "state state-" + kind;
+  }
+}
+
+function keepBromMarkup() {
+  return `
+    <article class="info-card">
+      <h2>Keep BROM session</h2>
+      <p class="tool-card p">Monitor the BROM USB connection and reopen it if the same BROM device disconnects and appears again. This does not force the phone to remain in BROM mode.</p>
+      <div class="info-pair"><span>Monitor</span><strong id="brom-monitor-status" class="state state-idle">${escapeHTML(bromMonitorStatus)}</strong></div>
+      <div class="action-row">
+        <button id="brom-monitor-toggle" class="button ${keepBromEnabled ? "button-secondary" : "button-primary"}" type="button">${keepBromEnabled ? "Stop monitoring" : "Start monitoring"}</button>
+      </div>
+      <p class="safety-note">Safe mode: no BROM commands, DA upload, flash read/write, erase or reset are sent. A device that changes to Preloader will not be forced back into BROM.</p>
+    </article>
+  `;
+}
+
+async function startBromMonitor() {
+  keepBromEnabled = true;
+  updateBromMonitorStatus("Monitoring BROM connection", "connected");
+  addLog("Keep BROM monitor enabled.");
+
+  if (activeDevice?.vendorId === 0x0e8d && activeDevice?.productId === 0x0003) {
+    updateBromMonitorStatus("BROM connected · monitoring", "connected");
+    return;
+  }
+
+  try {
+    const devices = await navigator.usb.getDevices();
+    const brom = devices.find(device => device.vendorId === 0x0e8d && device.productId === 0x0003);
+    if (brom) {
+      if (!brom.opened) await brom.open();
+      activeDevice = brom;
+      activeInfo = describeDeviceForManager(brom);
+      addLog("Keep BROM monitor attached to an already-authorized BROM device.");
+      updateBromMonitorStatus("BROM connected · monitoring", "connected");
+      renderDevice(activeInfo);
+    } else {
+      updateBromMonitorStatus("Waiting for BROM device", "working");
+    }
+  } catch (error) {
+    updateBromMonitorStatus("Monitor error: " + error.message, "error");
+    addLog("Keep BROM monitor error: " + error.message);
+  }
+}
+
+function describeDeviceForManager(device) {
+  return {
+    vendorId: "0x" + device.vendorId.toString(16).toUpperCase().padStart(4, "0"),
+    productId: "0x" + device.productId.toString(16).toUpperCase().padStart(4, "0"),
+    productName: device.productName || "Unknown USB device",
+    manufacturerName: device.manufacturerName || "Unknown manufacturer",
+    serialNumber: device.serialNumber || "Not provided",
+    mode: device.productId === 0x0003 ? "BROM" : "Preloader",
+    configurations: device.configurations.map(configuration => ({
+      configurationValue: configuration.configurationValue,
+      interfaces: configuration.interfaces.map(iface => ({
+        interfaceNumber: iface.interfaceNumber,
+        alternates: iface.alternates.map(alternate => ({
+          alternateSetting: alternate.alternateSetting,
+          interfaceClass: "0x" + alternate.interfaceClass.toString(16).toUpperCase().padStart(2, "0"),
+          interfaceSubclass: "0x" + alternate.interfaceSubclass.toString(16).toUpperCase().padStart(2, "0"),
+          interfaceProtocol: "0x" + alternate.interfaceProtocol.toString(16).toUpperCase().padStart(2, "0"),
+          endpoints: alternate.endpoints.map(endpoint => ({
+            endpointNumber: endpoint.endpointNumber,
+            direction: endpoint.direction,
+            type: endpoint.type,
+            packetSize: endpoint.packetSize
+          }))
+        }))
+      }))
+    }))
+  };
+}
+
+async function handleBromReconnect(device) {
+  if (!keepBromEnabled || device.vendorId !== 0x0e8d || device.productId !== 0x0003) return;
+  try {
+    updateBromMonitorStatus("BROM detected · reopening USB", "working");
+    if (!device.opened) await device.open();
+    activeDevice = device;
+    activeInfo = describeDeviceForManager(device);
+    renderDevice(activeInfo);
+    sidebarDeviceId.textContent = activeInfo.vendorId + " · " + activeInfo.productId;
+    setState("BROM · USB connected", "connected");
+    updateBromMonitorStatus("BROM reconnected · monitoring", "connected");
+    addLog("BROM device reappeared and USB session reopened.");
+    if (!managerView.hidden) renderManager(currentView);
+  } catch (error) {
+    updateBromMonitorStatus("Reconnect failed: " + error.message, "error");
+    addLog("BROM reconnect failed: " + error.message);
+  }
+}
+
+function stopBromMonitor() {
+  keepBromEnabled = false;
+  updateBromMonitorStatus("Monitoring stopped", "idle");
+  addLog("Keep BROM monitor disabled.");
 }
 
 function logsMarkup() {
@@ -193,6 +316,15 @@ function renderManager(view = "overview") {
     button.classList.toggle("active", button.dataset.view === view);
     button.setAttribute("aria-current", button.dataset.view === view ? "page" : "false");
   });
+
+  const monitorButton = document.querySelector("#brom-monitor-toggle");
+  if (monitorButton) {
+    monitorButton.addEventListener("click", async () => {
+      if (keepBromEnabled) stopBromMonitor();
+      else await startBromMonitor();
+      renderManager("tools");
+    });
+  }
 }
 
 function showManager(info) {
@@ -281,8 +413,19 @@ if (navigator.usb) {
   navigator.usb.addEventListener("disconnect", event => {
     if (activeDevice && event.device === activeDevice) {
       addLog("USB device unplugged.");
-      resetView();
-      showToast("The USB device was unplugged.");
+      activeDevice = null;
+      if (keepBromEnabled) {
+        setState("BROM disconnected · waiting", "working");
+        updateBromMonitorStatus("BROM disconnected · waiting to reconnect", "working");
+        showToast("BROM disconnected. Waiting for it to reappear.");
+      } else {
+        resetView();
+        showToast("The USB device was unplugged.");
+      }
     }
+  });
+
+  navigator.usb.addEventListener("connect", event => {
+    if (keepBromEnabled) handleBromReconnect(event.device);
   });
 }

@@ -1,4 +1,5 @@
 import { getChipConfig } from "./chip-database.js";
+import { checksum16Xor } from "./binary.js";
 
 const CMD = {
   READ16: 0xd0,
@@ -32,16 +33,6 @@ const u16be = value => {
 
 const u16le = bytes => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint16(0, true);
 const u32beRead = bytes => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(0, false);
-
-function checksum16Xor(data) {
-  let checksum = 0;
-  for (let offset = 0; offset < data.length; offset += 2) {
-    const low = data[offset];
-    const high = offset + 1 < data.length ? data[offset + 1] : 0;
-    checksum ^= low | (high << 8);
-  }
-  return checksum & 0xffff;
-}
 
 function concatBytes(...parts) {
   const size = parts.reduce((total, part) => total + part.length, 0);

@@ -468,7 +468,7 @@ export class MtkXFlash {
   async getUfsInfo() {
     try {
       const data = await this.getDeviceControlData(XFLASH_COMMANDS.GET_UFS_INFO, "GET_UFS_INFO");
-      if (data.byteLength < 24 + 16) throw new Error("UFS information is truncated.");
+      if (data.byteLength < 42) throw new Error("UFS information is truncated.");
       let offset = 0;
       const type = readU32le(data, offset); offset += 4;
       const blockSize = readU32le(data, offset); offset += 4;
@@ -487,9 +487,11 @@ export class MtkXFlash {
   }
 
   async getStorageInfo() {
-    const [ram, emmc, nand, nor, ufs] = await Promise.all([
-      this.getRamInfo(), this.getEmmcInfo(), this.getNandInfo(), this.getNorInfo(), this.getUfsInfo()
-    ]);
+    const ram = await this.getRamInfo();
+    const emmc = await this.getEmmcInfo();
+    const nand = await this.getNandInfo();
+    const nor = await this.getNorInfo();
+    const ufs = await this.getUfsInfo();
     let flashType = null;
     let flashSize = 0;
     if (emmc.type) {
@@ -623,8 +625,8 @@ export class MtkXFlash {
       throw new Error("Invalid flash write length.");
     }
     const resolved = this.resolveStorage(partition, length);
-    if (address + length > resolved.capacity) throw new Error("Write range exceeds the selected storage area.");
     const paddedLength = Math.ceil(length / 512) * 512;
+    if (address + paddedLength > resolved.capacity) throw new Error("Padded write range exceeds the selected storage area.");
     const padded = new Uint8Array(paddedLength);
     padded.set(source.subarray(0, length));
     const packetLength = this.packetLength.write || 0x10000;

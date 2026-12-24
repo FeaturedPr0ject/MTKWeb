@@ -98,7 +98,7 @@ function overviewMarkup() {
     </div>
     <div class="placeholder-card" style="margin-top:16px">
       <h2>Device is visible over USB</h2>
-      <p>The browser recognized a MediaTek USB device with the BROM product ID. This is USB identification only, not proof that the BROM protocol handshake has completed.</p>
+      <p>The browser recognized a MediaTek USB device. USB identification does not confirm that the BROM protocol handshake has completed.</p>
     </div>`;
 }
 
@@ -252,13 +252,13 @@ connectButton.addEventListener("click", async () => {
     addLog("USB device opened: " + info.vendorId + " : " + info.productId);
     addLog("Detected USB mode: " + info.mode);
 
-    if (info.mode === "BROM") {
-      setState("BROM USB ID recognized", "connected");
+    if (device.vendorId === 0x0e8d) {
+      setState(info.mode + " · USB connected", "connected");
       showManager(info);
-      showToast("BROM USB device recognized. Protocol handshake is still pending.");
+      showToast("MediaTek USB device connected. BROM handshake is still pending.");
     } else {
       setState(info.mode + " detected", "connected");
-      showToast("USB device opened. This is not a recognized BROM PID.");
+      showToast("USB device opened.");
     }
   } catch (error) {
     resetView();

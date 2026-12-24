@@ -1,6 +1,7 @@
 import { MtkPreloader } from "./mtk/preloader.js";
+import { readAuthorizedFile, formatFingerprint } from "./mtk/auth.js";
 import { MtkCrasher } from "./mtk/crasher.js";
-import { MtkXFlash } from "./mtk/xflash.js?v=20261224-03";
+import { MtkXFlash } from "./mtk/xflash.js?v=20261224-04";
 import { findBundledEmiForChip, findBundledEmiByCid } from "./mtk/preloader-catalog.js?v=20261224-03";
 import { findCompatibleDa } from "./da/da-catalog.js?v=20261224-02";
 import {
@@ -754,15 +755,17 @@ async function runMtkAuthorization() {
 
     if (preloader.info.security.daa && !preloader.info.security.daaAuthenticated) {
       if (!authFile) throw new Error("Choose the authorized DA authentication file.");
-      const authData = new Uint8Array(await authFile.arrayBuffer());
-      await preloader.sendAuth(authData);
+      const authMaterial = await readAuthorizedFile(authFile, "DA AUTH");
+      await preloader.sendAuth(authMaterial.data);
+      addLog("DA AUTH file SHA-256: " + formatFingerprint(authMaterial.sha256));
       preloader.info.security.daaAuthenticated = true;
       addLog("Authorized DA authentication data accepted.");
     }
     if (preloader.info.security.certificateRequired && !preloader.info.security.certificateAccepted) {
       if (!certFile) throw new Error("Choose the matching root certificate file.");
-      const certData = new Uint8Array(await certFile.arrayBuffer());
-      await preloader.sendRootCert(certData);
+      const certMaterial = await readAuthorizedFile(certFile, "root certificate");
+      await preloader.sendRootCert(certMaterial.data);
+      addLog("Root certificate SHA-256: " + formatFingerprint(certMaterial.sha256));
       preloader.info.security.certificateAccepted = true;
       addLog("Root certificate accepted.");
     }

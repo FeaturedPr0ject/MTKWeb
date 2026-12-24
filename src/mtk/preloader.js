@@ -190,11 +190,18 @@ export class MtkPreloader {
     if (!chip?.supported || chip.has64bit) return false;
     const hwCode = chip.hwCode;
     const watchdog = chip.watchdog;
-    const watchdogValue = watchdog === 0x10212000 ? 0x22000000
+    const watchdogValue = watchdog === 0x10007000 ? 0x22000064
+      : watchdog === 0x10212000 ? 0x22000000
+      : watchdog === 0x10211000 ? 0x22000064
       : watchdog === 0x10007400 ? 0x22000000
       : watchdog === 0xc0000000 ? 0x00002264
       : watchdog === 0xa0030000 ? 0x00002200
-      : 0x22000064;
+      : watchdog === 0x1c00a000 ? 0x22000064
+      : watchdog === 0x2200
+        ? ([0x6276, 0x8163].includes(hwCode) ? 0x610c0000
+          : [0x6251, 0x6516].includes(hwCode) ? 0x80030000
+            : hwCode === 0x6255 ? 0x701e0000 : 0x70025000)
+        : 0x22000064;
 
     if ([0x2625, 0x2523, 0x7682, 0x7686, 0x5932].includes(hwCode)) {
       await this.write16(0xa2050000, 0x2200);

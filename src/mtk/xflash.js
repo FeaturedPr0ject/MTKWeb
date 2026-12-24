@@ -110,6 +110,63 @@ function delay(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
+export function extractEmiFromPreloader(input, damode = "XFLASH") {
+  let data = new Uint8Array(asBytes(input));
+  const marker = new Uint8Array([0x4d, 0x4d, 0x4d, 0x01, 0x38, 0x00, 0x00, 0x00]);
+  const findBytes = (haystack, needle) => {
+    outer: for (let i = 0; i <= haystack.length - needle.length; i++) {
+      for (let j = 0; j < needle.length; j++) {
+        if (haystack[i + j] !== needle[j]) continue outer;
+      }
+      return i;
+    }
+    return -1;
+  };
+
+  const emiMarker = findBytes(data, marker);
+  if (emiMarker !== -1) {
+    data = data.subarray(emiMarker);
+    if (data.length < 0x30) throw new Error("Preloader EMI header is truncated.");
+    const imageLength = readU32le(data, 0x20);
+    const signatureLength = readU32le(data, 0x2c);
+    if (imageLength <= signatureLength || imageLength > data.length) {
+      throw new Error("Preloader EMI image length is invalid.");
+    }
+    data = data.subarray(0, imageLength - signatureLength);
+    if (data.length < 4) throw new Error("Preloader EMI payload is empty.");
+    let dramLength = readU32le(data, data.length - 4);
+    if (dramLength === 0) {
+      if (data.length <= 0x804) throw new Error("Preloader EMI fallback region is truncated.");
+      data = data.subarray(0, data.length - 0x800);
+      dramLength = readU32le(data, data.length - 4);
+    }
+    if (!dramLength || dramLength > data.length - 4) {
+      throw new Error("Preloader DRAM configuration length is invalid.");
+    }
+    data = data.subarray(data.length - dramLength - 4, data.length - 4);
+  }
+
+  const infoMarker = new TextEncoder().encode("MTK_BLOADER_INFO_v");
+  const infoOffset = findBytes(data, infoMarker);
+  if (infoOffset < 0) throw new Error("MTK_BLOADER_INFO_v was not found in this preloader.");
+  const versionBytes = data.subarray(infoOffset + infoMarker.length, infoOffset + infoMarker.length + 2);
+  const versionText = ascii(versionBytes);
+  const version = Number.parseInt(versionText, 10);
+  if (damode === "XFLASH" && infoOffset === 0) {
+    return { version: Number.isFinite(version) ? version : 0, data };
+  }
+
+  const binMarker = new TextEncoder().encode("MTK_BIN");
+  const binOffset = findBytes(data, binMarker);
+  if (binOffset < 0 || binOffset + 0x0c >= data.length) {
+    throw new Error("MTK_BIN EMI block was not found in this preloader.");
+  }
+  return {
+    version: Number.isFinite(version) ? version : 0,
+    data: data.subarray(binOffset + 0x0c)
+  };
+}
+
 export class MtkXFlash {
   constructor(transport, options = {}) {
     this.transport = transport;

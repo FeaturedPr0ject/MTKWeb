@@ -508,7 +508,8 @@ export class MtkPreloader {
   async sendDa(address, size, signatureLength, data) {
     if (!this.initialized) throw new Error("Preloader must be initialized before sending a DA.");
     if (this.info.security.sla ||
-        (this.info.security.daa && !this.info.security.daaAuthenticated)) {
+        (this.info.security.daa && !this.info.security.daaAuthenticated) ||
+        (this.info.security.certificateRequired && !this.info.security.certificateAccepted)) {
       throw new Error("This device reports SLA/DAA protection. Provide valid authorized authentication material before DA transfer.");
     }
     if (!Number.isInteger(address) || address < 0 || address > 0xffffffff) throw new Error("Invalid DA load address.");

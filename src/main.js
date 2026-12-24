@@ -1,7 +1,7 @@
 import { MtkPreloader } from "./mtk/preloader.js";
 import { MtkCrasher } from "./mtk/crasher.js";
 import { MtkXFlash } from "./mtk/xflash.js?v=20261224-02";
-import { findBundledEmiForChip } from "./mtk/preloader-catalog.js?v=20261224-01";
+import { findBundledEmiForChip, findBundledEmiByCid } from "./mtk/preloader-catalog.js?v=20261224-02";
 import { findCompatibleDa } from "./da/da-catalog.js?v=20261224-02";
 import {
   closeDevice,
@@ -173,8 +173,7 @@ function executeDaMarkup() {
           ${selected.loader.metadata.version === "V6" ? `
             <p class="safety-note">The selected DA is V6/XML. XML Stage 1/Stage 2 is not ported yet, so this loader cannot be executed by the XFlash engine.</p>
           ` : `
-            <p>MTKWeb first scans its bundled preloader catalog for an exact HW Code filename match and extracts EMI automatically. If no bundled match exists, you can optionally select the Preloader folder from the exact device firmware for MTKClient-style eMMC CID matching.</p>
-            ${!autoDaResult?.xflash?.stage2Ready ? `<label for="preloader-file">Optional firmware Preloader folder (same device/firmware)</label><input id="preloader-file" type="file" webkitdirectory directory multiple>` : ""}
+            <p>MTKWeb searches the live MTKClient GitHub Preloader catalog by HW Code first. If that is not conclusive, it reads the eMMC CID and searches full Preloader images online. No local firmware folder is needed.</p>
           `}
           ${autoDaResult?.xflash?.stage1Ready ? `<div class="info-pair"><span>Stage 1</span><strong>Running</strong></div>` : ""}
           ${autoDaResult?.xflash?.stage2Ready ? `
@@ -577,17 +576,6 @@ async function runXflashDa() {
       autoDaResult.xflash = xflash;
     }
 
-    const selectedPreloaders = Array.from(document.querySelector("#preloader-file")?.files || []);
-    const preloaderCandidates = [];
-    for (const file of selectedPreloaders) {
-      if (file.size > 0 && file.size <= 64 * 1024 * 1024) {
-        preloaderCandidates.push({ name: file.webkitRelativePath || file.name, bytes: new Uint8Array(await file.arrayBuffer()) });
-      }
-    }
-    if (preloaderCandidates.length) {
-      addLog("Loaded " + preloaderCandidates.length + " firmware file(s) for MTKClient-style CID matching.");
-    }
-
     let bundledEmi = null;
     try {
       bundledEmi = await findBundledEmiForChip(autoDaResult.chip, message => {
@@ -595,14 +583,13 @@ async function runXflashDa() {
         addLog(message);
       });
     } catch (error) {
-      if (!preloaderCandidates.length) throw error;
-      addLog("Bundled EMI lookup was not conclusive; falling back to selected firmware files: " + error.message);
+      addLog("HW Code lookup was not conclusive; Stage 2 will try online eMMC CID matching: " + error.message);
     }
     if (bundledEmi) {
-      addLog("Using bundled EMI candidate " + bundledEmi.name +
+      addLog("Using GitHub EMI candidate " + bundledEmi.name +
         " (v" + bundledEmi.version + "). Match basis: HW Code only; exact board/DRAM identity is not proven.");
-    } else if (!preloaderCandidates.length) {
-      throw new Error("No exact HW Code preloader match is bundled. Select the Preloader folder from this device's firmware so MTKClient-style eMMC CID matching can identify it.");
+    } else {
+      addLog("No direct HW Code EMI match. Automatic eMMC CID lookup will run during Stage 2.");
     }
 
     if (!xflash.stage1Ready) {
@@ -613,7 +600,7 @@ async function runXflashDa() {
 
     autoDaState = "Initializing DA Stage 2…";
     addLog(autoDaState);
-    const result = await xflash.bootStage2({ preloaderCandidates, emiData: bundledEmi?.data || null });
+    const result = await xflash.bootStage2({\n      emiData: bundledEmi?.data || null,\n      resolveEmi: ({ cid }) => findBundledEmiByCid(cid, message => {\n        autoDaState = message;\n        addLog(message);\n      })\n    });
     autoDaResult.xflash = xflash;
     autoDaState = "DA Stage 2 ready. Storage: " + result.storage.flashType.toUpperCase() +
       ", capacity " + (result.storage.flashSize / 1073741824).toFixed(2) + " GiB.";

@@ -158,11 +158,15 @@ function executeDaMarkup() {
         <button id="crash-to-brom-button" class="button button-primary" type="button">Try MTKClient crash modes</button>
       ` : ""}
       ${chip?.isBrom ? `<p class="safety-note">BROM mode confirmed by GET_BL_VER.</p>` : ""}
-      ${chip?.damode === "XFLASH" && selected ? `
+      ${(chip?.effectiveDaMode === "XFLASH" || chip?.damode === "XFLASH") && selected ? `
         <div class="info-card" style="margin-top:14px">
           <h3>XFlash DA loader</h3>
-          <p>Select the matching stock preloader from the same device firmware when the connection agent is BROM. It supplies DRAM EMI configuration for Stage 2.</p>
-          ${!autoDaResult?.xflash?.stage2Ready ? `<input id="preloader-file" type="file" accept=".bin,.img">` : ""}
+          ${selected.loader.metadata.version === "V6" ? `
+            <p class="safety-note">The selected DA is V6/XML. XML Stage 1/Stage 2 is not ported yet, so this loader cannot be executed by the XFlash engine.</p>
+          ` : `
+            <p>Select the matching stock preloader from the same device firmware when the connection agent is BROM. It supplies DRAM EMI configuration for Stage 2.</p>
+            ${!autoDaResult?.xflash?.stage2Ready ? `<input id="preloader-file" type="file" accept=".bin,.img">` : ""}
+          `}
           ${autoDaResult?.xflash?.stage1Ready ? `<div class="info-pair"><span>Stage 1</span><strong>Running</strong></div>` : ""}
           ${autoDaResult?.xflash?.stage2Ready ? `
             <div class="info-pair"><span>Stage 2</span><strong>Ready</strong></div>
@@ -173,9 +177,9 @@ function executeDaMarkup() {
             <div class="info-pair"><span>GPT partitions</span><strong>${autoDaResult.xflash.storage.gpt?.partitions.length ?? "Unavailable"}</strong></div>
             ${autoDaResult.xflash.storage.gptError ? `<p class="safety-note">${escapeHTML(autoDaResult.xflash.storage.gptError)}</p>` : ""}
           ` : ""}
-          ${!autoDaResult?.xflash?.stage2Ready ? `
+          ${selected.loader.metadata.version !== "V6" && !autoDaResult?.xflash?.stage2Ready ? `
             <button id="xflash-load-da-button" class="button button-primary" type="button">${autoDaResult?.xflash?.stage1Ready ? "Continue to DA Stage 2" : "Send DA Stage 1 and start Stage 2"}</button>
-          ` : `<p class="safety-note">DA Stage 2 is active. Use Read flash, Write flash, or Erase from the navigation.</p>`}
+          ` : autoDaResult?.xflash?.stage2Ready ? `<p class="safety-note">DA Stage 2 is active. Use Read flash, Write flash, or Erase from the navigation.</p>` : ""}
         </div>
       ` : ""}
       <p class="safety-note">Flash operations are available only after a verified XFlash Stage 2 session. Legacy and XML DA modes are handled separately.</p>

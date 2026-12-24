@@ -347,6 +347,7 @@ function resetView() {
 }
 
 async function disconnect() {
+  if (keepBromEnabled) stopBromMonitor();
   const device = activeDevice;
   try {
     await closeDevice(device);

@@ -1,4 +1,5 @@
 import { readGpt } from "./gpt.js";
+import { writeU32LE } from "./binary.js";
 
 const MAGIC = 0xfeeeeeef;
 const DATA_TYPE_PROTOCOL_FLOW = 1;
@@ -91,10 +92,9 @@ function joinBytes(...parts) {
 
 function frameHeader(length, type = DATA_TYPE_PROTOCOL_FLOW) {
   const header = new Uint8Array(12);
-  const view = new DataView(header.buffer);
-  view.setUint32(0, MAGIC, true);
-  view.setUint32(4, type, true);
-  view.setUint32(8, length, true);
+  header.set(writeU32LE(MAGIC), 0);
+  header.set(writeU32LE(type), 4);
+  header.set(writeU32LE(length), 8);
   return header;
 }
 

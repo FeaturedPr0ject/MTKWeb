@@ -94,6 +94,7 @@ export async function findCompatibleDa(chip, onProgress = () => {}) {
   }
   candidates.sort((a, b) =>
     Number(b.entry.hwSubCode === chip.hwSubCode) - Number(a.entry.hwSubCode === chip.hwSubCode) ||
+    Number(a.loader.metadata.version === "V6") - Number(b.loader.metadata.version === "V6") ||
     b.entry.hwVersion - a.entry.hwVersion ||
     b.entry.swVersion - a.entry.swVersion
   );

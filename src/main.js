@@ -1,6 +1,6 @@
 import { MtkPreloader } from "./mtk/preloader.js";
 import { MtkCrasher } from "./mtk/crasher.js";
-import { MtkXFlash, extractEmiFromPreloader } from "./mtk/xflash.js";
+import { MtkXFlash } from "./mtk/xflash.js?v=20261224-01";
 import { findCompatibleDa } from "./da/da-catalog.js?v=20261224-02";
 import {
   closeDevice,
@@ -173,7 +173,7 @@ function executeDaMarkup() {
             <p class="safety-note">The selected DA is V6/XML. XML Stage 1/Stage 2 is not ported yet, so this loader cannot be executed by the XFlash engine.</p>
           ` : `
             <p>Select the matching stock preloader from the same device firmware when the connection agent is BROM. It supplies DRAM EMI configuration for Stage 2.</p>
-            ${!autoDaResult?.xflash?.stage2Ready ? `<input id="preloader-file" type="file" accept=".bin,.img">` : ""}
+            ${!autoDaResult?.xflash?.stage2Ready ? `<label for="preloader-file">Firmware Preloader folder (same firmware)</label><input id="preloader-file" type="file" webkitdirectory directory multiple>` : ""}
           `}
           ${autoDaResult?.xflash?.stage1Ready ? `<div class="info-pair"><span>Stage 1</span><strong>Running</strong></div>` : ""}
           ${autoDaResult?.xflash?.stage2Ready ? `
@@ -576,15 +576,15 @@ async function runXflashDa() {
       autoDaResult.xflash = xflash;
     }
 
-    let emiData = null;
-    const preloaderFile = document.querySelector("#preloader-file")?.files?.[0];
-    if (preloaderFile) {
-      autoDaState = "Reading matching preloader and extracting EMI…";
-      addLog(autoDaState);
-      const preloaderBytes = new Uint8Array(await preloaderFile.arrayBuffer());
-      const extracted = extractEmiFromPreloader(preloaderBytes, autoDaResult.chip.damode);
-      emiData = extracted.data;
-      addLog("Extracted EMI version " + extracted.version + " (" + emiData.byteLength + " bytes).");
+    const selectedPreloaders = Array.from(document.querySelector("#preloader-file")?.files || []);
+    const preloaderCandidates = [];
+    for (const file of selectedPreloaders) {
+      if (file.size > 0 && file.size <= 64 * 1024 * 1024) {
+        preloaderCandidates.push({ name: file.webkitRelativePath || file.name, bytes: new Uint8Array(await file.arrayBuffer()) });
+      }
+    }
+    if (preloaderCandidates.length) {
+      addLog("Loaded " + preloaderCandidates.length + " firmware file(s) for MTKClient-style CID matching.");
     }
 
     if (!xflash.stage1Ready) {
@@ -595,7 +595,7 @@ async function runXflashDa() {
 
     autoDaState = "Initializing DA Stage 2…";
     addLog(autoDaState);
-    const result = await xflash.bootStage2({ emiData });
+    const result = await xflash.bootStage2({ preloaderCandidates });
     autoDaResult.xflash = xflash;
     autoDaState = "DA Stage 2 ready. Storage: " + result.storage.flashType.toUpperCase() +
       ", capacity " + (result.storage.flashSize / 1073741824).toFixed(2) + " GiB.";

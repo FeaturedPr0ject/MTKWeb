@@ -102,6 +102,21 @@ function overviewMarkup() {
     </div>`;
 }
 
+function executeDaMarkup() {
+  return `
+    <article class="info-card" style="margin-top:16px">
+      <h2>Execute DA</h2>
+      <p>Select a Download Agent file for the connected MediaTek device. Execution stays locked until BROM handshake, DA upload and chipset compatibility checks are implemented.</p>
+      <div class="action-row">
+        <input id="da-file" type="file" accept=".bin,.da,.img,application/octet-stream">
+        <button id="execute-da-button" class="button button-primary" type="button" disabled>Execute DA</button>
+      </div>
+      <p id="da-file-status" class="safety-note">No DA file selected. MT6761 compatibility has not been verified.</p>
+      <p class="safety-note">Selecting a file does not upload or execute it. No data is sent to the phone.</p>
+    </article>
+  `;
+}
+
 function featureMarkup(view) {
   const sections = {
     read: {
@@ -143,7 +158,7 @@ function featureMarkup(view) {
     }
   };
   const section = sections[view];
-  if (view === "tools") return keepBromMarkup() + `
+  if (view === "tools") return keepBromMarkup() + executeDaMarkup() + `
     <div class="placeholder-card" style="margin-top:16px">
       <h2>Other tools</h2>
       <p>These utilities remain unavailable until their protocols are implemented and tested.</p>
@@ -316,6 +331,18 @@ function renderManager(view = "overview") {
     button.classList.toggle("active", button.dataset.view === view);
     button.setAttribute("aria-current", button.dataset.view === view ? "page" : "false");
   });
+
+  const daFileInput = document.querySelector("#da-file");
+  const daFileStatus = document.querySelector("#da-file-status");
+  if (daFileInput && daFileStatus) {
+    daFileInput.addEventListener("change", () => {
+      const file = daFileInput.files?.[0];
+      daFileStatus.textContent = file
+        ? "Selected: " + file.name + " (" + file.size.toLocaleString() + " bytes). Execute DA is locked because the BROM/DA protocol is not implemented."
+        : "No DA file selected. MT6761 compatibility has not been verified.";
+      addLog(file ? "DA file selected locally: " + file.name : "DA file selection cleared.");
+    });
+  }
 
   const monitorButton = document.querySelector("#brom-monitor-toggle");
   if (monitorButton) {

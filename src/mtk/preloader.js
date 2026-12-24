@@ -474,6 +474,28 @@ export class MtkPreloader {
     await new Promise(resolve => setTimeout(resolve, 100));
     return true;
   }
+
+  async crash(mode = 0) {
+    if (!this.initialized) throw new Error("Preloader must be initialized before crash attempts.");
+    if (mode === 0) {
+      return this.sendDa(0, 0x100, 0x100, new Uint8Array(0x100));
+    }
+    if (mode === 1) {
+      return this.read32(0, 0x100);
+    }
+    if (mode === 2) {
+      const payload = concatBytes(
+        new Uint8Array([0x00, 0x01, 0x9f, 0xe5, 0x10, 0xff, 0x2f, 0xe1]),
+        new Uint8Array(0x110)
+      );
+      await this.sendDa(0, payload.length, 0, payload);
+      return this.jumpDa(0);
+    }
+    if (mode === 3) {
+      return this.resetToBrom(true);
+    }
+    throw new Error("Unsupported MTK crash mode: " + mode);
+  }
 }
 
 export { CMD as MTK_PRELOADER_COMMANDS };

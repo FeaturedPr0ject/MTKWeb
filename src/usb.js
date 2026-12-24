@@ -96,6 +96,27 @@ export async function runBromHandshake(device, retries = 3) {
     try {
       await device.claimInterface(pair.interfaceNumber);
       if (pair.alternateSetting) await device.selectAlternateInterface(pair.interfaceNumber, pair.alternateSetting);
+      try {
+        const baud = 921600;
+        const lineCoding = new Uint8Array([
+          baud & 0xff, (baud >>> 8) & 0xff, (baud >>> 16) & 0xff,
+          (baud >>> 24) & 0xff, 0, 0, 8
+        ]);
+        await device.controlTransferOut({
+          requestType: "class",
+          recipient: "interface",
+          request: 0x20,
+          value: 0,
+          index: pair.interfaceNumber
+        }, lineCoding);
+        await device.controlTransferOut({
+          requestType: "class",
+          recipient: "interface",
+          request: 0x22,
+          value: 0x02,
+          index: pair.interfaceNumber
+        });
+      } catch {}
       for (let attempt = 0; attempt < retries; attempt++) {
         let success = true;
         for (const byte of [0xa0, 0x0a, 0x50, 0x05]) {
@@ -125,7 +146,7 @@ export async function runBromHandshake(device, retries = 3) {
             return new Uint8Array(response.data.buffer, response.data.byteOffset, response.data.byteLength);
           };
           const hw = await sendCommand(0xfd, 4);
-          const hwValue = new DataView(hw.buffer, hw.byteOffset, hw.byteLength).getUint32(0, true);
+          const hwValue = new DataView(hw.buffer, hw.byteOffset, hw.byteLength).getUint32(0, false);
           const versions = await sendCommand(0xfc, 8);
           const versionView = new DataView(versions.buffer, versions.byteOffset, versions.byteLength);
           const chip = {

@@ -162,8 +162,7 @@ function executeDaMarkup() {
         <div class="info-card" style="margin-top:14px">
           <h3>XFlash DA loader</h3>
           <p>Select the matching stock preloader from the same device firmware when the connection agent is BROM. It supplies DRAM EMI configuration for Stage 2.</p>
-          <input id="preloader-file" type="file" accept=".bin,.img">
-          <button id="xflash-load-da-button" class="button button-primary" type="button">${autoDaResult?.xflash?.stage1Ready ? "Continue to DA Stage 2" : "Send DA Stage 1 and start Stage 2"}</button>
+          ${!autoDaResult?.xflash?.stage2Ready ? `<input id="preloader-file" type="file" accept=".bin,.img">` : ""}
           ${autoDaResult?.xflash?.stage1Ready ? `<div class="info-pair"><span>Stage 1</span><strong>Running</strong></div>` : ""}
           ${autoDaResult?.xflash?.stage2Ready ? `
             <div class="info-pair"><span>Stage 2</span><strong>Ready</strong></div>

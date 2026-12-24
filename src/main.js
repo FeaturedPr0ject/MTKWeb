@@ -256,6 +256,7 @@ function featureMarkup(view) {
       ]
     }
   };
+  const section = sections[view];
   if (view === "tools") return executeDaMarkup() + `
     <div class="placeholder-card" style="margin-top:16px">
       <h2>Other tools</h2>

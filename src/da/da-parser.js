@@ -14,7 +14,7 @@ function u32(view, offset) {
   return view.getUint32(offset, true);
 }
 
-export function parseDaFile(buffer, name = "DA") {
+export function parseDaFile(buffer, name = "DA", totalSize = buffer.byteLength) {
   if (!(buffer instanceof ArrayBuffer) || buffer.byteLength < 0x70) {
     throw new Error("Invalid or truncated DA file.");
   }
@@ -66,8 +66,8 @@ export function parseDaFile(buffer, name = "DA") {
         startOffset: u32(view, regionOffset + 12),
         signatureLength: u32(view, regionOffset + 16)
       };
-      if (region.bufferOffset > buffer.byteLength ||
-          region.length > buffer.byteLength - region.bufferOffset) {
+      if (region.bufferOffset > totalSize ||
+          region.length > totalSize - region.bufferOffset) {
         throw new Error("DA region points outside the file.");
       }
       entry.regions.push(region);
@@ -75,7 +75,7 @@ export function parseDaFile(buffer, name = "DA") {
     entries.push(entry);
   }
 
-  return { name, size: buffer.byteLength, format: oldFormat ? "legacy" : "modern",
+  return { name, size: totalSize, format: oldFormat ? "legacy" : "modern",
     version: isV6 ? "V6" : "V5/legacy", entries };
 }
 

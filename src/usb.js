@@ -177,3 +177,53 @@ export async function runBromHandshake(device, retries = 5) {
   }
   throw new Error(lastError ? "MediaTek handshake failed: " + lastError.message : "MediaTek handshake failed.");
 }
+
+export async function waitForMtkReconnect(options = {}) {
+  if (!isWebUsbSupported()) throw new Error("WebUSB is unavailable.");
+  const productId = options.productId ?? 0x0003;
+  const timeoutMs = options.timeoutMs ?? 15000;
+  const previous = options.previousDevice ?? null;
+  const usb = navigator.usb;
+
+  const isTarget = device =>
+    device.vendorId === MTK_VENDOR_ID &&
+    device.productId === productId &&
+    device !== previous;
+
+  const existing = await usb.getDevices();
+  const ready = existing.find(isTarget);
+  if (ready) return ready;
+
+  return new Promise(resolve => {
+    let finished = false;
+    let pollId = null;
+    let timeoutId = null;
+
+    const cleanup = () => {
+      if (pollId !== null) clearInterval(pollId);
+      if (timeoutId !== null) clearTimeout(timeoutId);
+      usb.removeEventListener("connect", handleConnect);
+    };
+
+    const finish = device => {
+      if (finished) return;
+      finished = true;
+      cleanup();
+      resolve(device || null);
+    };
+
+    const handleConnect = event => {
+      if (isTarget(event.device)) finish(event.device);
+    };
+
+    usb.addEventListener("connect", handleConnect);
+    pollId = setInterval(async () => {
+      try {
+        const devices = await usb.getDevices();
+        const device = devices.find(isTarget);
+        if (device) finish(device);
+      } catch {}
+    }, 300);
+    timeoutId = setTimeout(() => finish(null), timeoutMs);
+  });
+}

@@ -1,10 +1,9 @@
-import { extractEmiFromPreloader } from "./xflash.js?v=20261224-02";
+import { extractEmiFromPreloader } from "./xflash.js?v=20261224-03";
 
-const REPOSITORY = "FeaturedPr0ject/MTKWeb";
-const BRANCH = "webusb";
-const DIRECTORY = "Loader/Preloader";
-const RAW_BASE = "https://raw.githubusercontent.com/" + REPOSITORY + "/" + BRANCH + "/" + DIRECTORY + "/";
-const PRELOADER_FILES = [
+const UPSTREAM_API = "https://api.github.com/repos/bkerler/mtkclient/contents/mtkclient/Loader/Preloader?ref=main";
+const UPSTREAM_RAW = "https://raw.githubusercontent.com/bkerler/mtkclient/main/mtkclient/Loader/Preloader/";
+const LOCAL_RAW = "https://raw.githubusercontent.com/FeaturedPr0ject/MTKWeb/webusb/Loader/Preloader/";
+const LOCAL_FILES = [
   "0699_preloader_c767_8111h_xxa1_39_o1_7D734924C1.bin",
   "0699_preloader_dura_BFE22C5E88.bin",
   "0717_preloader_k61v1_64_bsp_37D5FA1A49.bin",
@@ -74,83 +73,172 @@ const PRELOADER_FILES = [
   "preloader_al732row.bin",
   "preloader_al910_ap.bin"
 ];
-const cache = new Map();
+const fileCache = new Map();
+let directoryPromise = null;
 
 function hex4(value) {
   return Number(value).toString(16).toUpperCase().padStart(4, "0");
 }
 
-async function fetchPreloader(name) {
-  if (cache.has(name)) return cache.get(name);
+async function listPreloaders() {
+  if (directoryPromise) return directoryPromise;
+  directoryPromise = (async () => {
+    try {
+      const response = await fetch(UPSTREAM_API + "&per_page=1000", {
+        cache: "no-store",
+        headers: { Accept: "application/vnd.github+json" }
+      });
+      if (!response.ok) throw new Error("GitHub API HTTP " + response.status);
+      const entries = await response.json();
+      if (!Array.isArray(entries)) throw new Error("GitHub returned an invalid Preloader directory.");
+      const files = entries
+        .filter(item => item.type === "file" && /\.(bin|img)$/i.test(item.name || ""))
+        .filter(item => Number(item.size) > 0 && Number(item.size) <= 64 * 1024 * 1024)
+        .map(item => ({
+          name: item.name,
+          size: Number(item.size),
+          url: item.download_url || UPSTREAM_RAW + encodeURIComponent(item.name),
+          source: "bkerler/mtkclient"
+        }));
+      if (!files.length) throw new Error("GitHub Preloader directory is empty.");
+      return files;
+    } catch (error) {
+      return LOCAL_FILES.map(name => ({
+        name,
+        size: 0,
+        url: LOCAL_RAW + encodeURIComponent(name),
+        source: "MTKWeb bundled fallback"
+      }));
+    }
+  })();
+  return directoryPromise;
+}
+
+async function fetchPreloader(candidate) {
+  const key = candidate.url;
+  if (fileCache.has(key)) return fileCache.get(key);
   const promise = (async () => {
-    const response = await fetch(RAW_BASE + encodeURIComponent(name), { cache: "force-cache" });
-    if (!response.ok) throw new Error(name + ": HTTP " + response.status);
+    const response = await fetch(candidate.url, { cache: "force-cache" });
+    if (!response.ok) throw new Error(candidate.name + ": HTTP " + response.status);
     const bytes = new Uint8Array(await response.arrayBuffer());
     if (!bytes.byteLength || bytes.byteLength > 64 * 1024 * 1024) {
-      throw new Error(name + ": invalid file size.");
+      throw new Error(candidate.name + ": invalid file size.");
+    }
+    if (candidate.size && bytes.byteLength !== candidate.size) {
+      throw new Error(candidate.name + ": downloaded size does not match GitHub metadata.");
     }
     return bytes;
   })();
-  cache.set(name, promise);
+  fileCache.set(key, promise);
   try {
     return await promise;
   } catch (error) {
-    cache.delete(name);
+    fileCache.delete(key);
     throw error;
   }
 }
 
-export function listBundledPreloaders() {
-  return PRELOADER_FILES.slice();
+function sameBytes(a, b) {
+  return a.byteLength === b.byteLength && a.every((value, index) => value === b[index]);
+}
+
+function containsBytes(data, needle) {
+  if (!needle?.byteLength || data.byteLength < needle.byteLength) return false;
+  outer: for (let i = 0; i <= data.byteLength - needle.byteLength; i++) {
+    for (let j = 0; j < needle.byteLength; j++) {
+      if (data[i + j] !== needle[j]) continue outer;
+    }
+    return true;
+  }
+  return false;
+}
+
+function toBytes(value) {
+  if (value instanceof Uint8Array) return value;
+  if (value instanceof ArrayBuffer) return new Uint8Array(value);
+  if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  return new Uint8Array(value || []);
+}
+
+async function extractCandidates(candidates, onProgress, confidence) {
+  const extracted = [];
+  const failures = [];
+  for (const candidate of candidates) {
+    try {
+      onProgress("Downloading GitHub candidate: " + candidate.name + "…");
+      const bytes = await fetchPreloader(candidate);
+      const result = extractEmiFromPreloader(bytes, "XFLASH");
+      if (!result?.data?.byteLength) throw new Error("Extracted EMI is empty.");
+      extracted.push({ name: candidate.name, version: result.version, data: result.data, source: candidate.source });
+      onProgress("Validated EMI: " + candidate.name + " (" + result.data.byteLength + " bytes).");
+    } catch (error) {
+      failures.push(candidate.name + ": " + error.message);
+    }
+  }
+  if (!extracted.length) {
+    if (failures.length) onProgress("GitHub candidates were not usable: " + failures.join(" | "));
+    return null;
+  }
+  const first = extracted[0];
+  if (!extracted.every(item => sameBytes(item.data, first.data))) {
+    throw new Error("GitHub returned multiple different EMI payloads for this match. Automatic selection stopped for safety.");
+  }
+  return { ...first, matchedBy: confidence, confidence };
+}
+
+export async function listBundledPreloaders() {
+  return (await listPreloaders()).map(item => item.name);
 }
 
 export async function findBundledEmiForChip(chip, onProgress = () => {}) {
   if (!chip || !Number.isInteger(Number(chip.hwCode))) {
-    throw new Error("A valid MediaTek HW Code is required for bundled EMI lookup.");
+    throw new Error("A valid MediaTek HW Code is required for GitHub Preloader lookup.");
   }
-
-  const prefix = hex4(chip.hwCode) + "_";
-  const matches = PRELOADER_FILES.filter(name => name.toUpperCase().startsWith(prefix));
+  const code = hex4(chip.hwCode);
+  const files = await listPreloaders();
+  const matches = files.filter(item => item.name.toUpperCase().startsWith(code + "_"));
   if (!matches.length) {
-    onProgress("No bundled preloader filename matches HW Code 0x" + hex4(chip.hwCode) + ".");
+    onProgress("No GitHub filename match for HW Code 0x" + code + "; eMMC CID matching will be tried after DA Stage 1.");
     return null;
   }
+  onProgress("GitHub directory scan found " + matches.length + " candidate(s) for HW Code 0x" + code + ".");
+  const result = await extractCandidates(matches, onProgress, "HW Code filename match only");
+  if (!result) {
+    throw new Error("GitHub has HW Code candidate(s), but no valid EMI could be extracted. MTKWeb will not guess another DRAM configuration.");
+  }
+  return result;
+}
 
-  onProgress("Scanning " + matches.length + " bundled preloader candidate(s) for HW Code 0x" + hex4(chip.hwCode) + "…");
-  const extracted = [];
-  const failures = [];
-
-  for (const name of matches) {
+export async function findBundledEmiByCid(cidValue, onProgress = () => {}) {
+  const cid = toBytes(cidValue);
+  if (cid.byteLength < 8) throw new Error("eMMC CID is too short for Preloader matching.");
+  const cidPrefix = cid.subarray(0, 8);
+  const files = await listPreloaders();
+  const candidates = files.filter(item => item.size > 8192);
+  if (!candidates.length) throw new Error("No full Preloader images are available in the GitHub catalog for eMMC CID matching.");
+  onProgress("Scanning " + candidates.length + " full GitHub Preloader image(s) for eMMC CID…");
+  const matches = [];
+  for (const candidate of candidates) {
     try {
-      const bytes = await fetchPreloader(name);
-      const result = extractEmiFromPreloader(bytes, "XFLASH");
-      if (!result?.data?.byteLength) throw new Error("Extracted EMI is empty.");
-      extracted.push({ name, version: result.version, data: result.data });
-      onProgress("Validated EMI metadata: " + name + " (" + result.data.byteLength + " bytes).");
+      const bytes = await fetchPreloader(candidate);
+      if (containsBytes(bytes, cidPrefix)) matches.push({ ...candidate, bytes });
     } catch (error) {
-      failures.push(name + ": " + error.message);
+      onProgress("Skipped " + candidate.name + ": " + error.message);
     }
   }
-
-  if (!extracted.length) {
-    throw new Error("HW Code matched bundled file(s), but none contained a valid EMI payload. " + failures.join(" | "));
+  if (!matches.length) return null;
+  const extracted = [];
+  for (const candidate of matches) {
+    const result = extractEmiFromPreloader(candidate.bytes, "XFLASH");
+    if (result?.data?.byteLength) extracted.push({
+      name: candidate.name, version: result.version, data: result.data, source: candidate.source
+    });
   }
-
+  if (!extracted.length) return null;
   const first = extracted[0];
-  const identical = extracted.every(candidate =>
-    candidate.data.byteLength === first.data.byteLength &&
-    candidate.data.every((value, index) => value === first.data[index])
-  );
-  if (!identical) {
-    throw new Error("Multiple different EMI payloads match HW Code 0x" + hex4(chip.hwCode) +
-      ". Automatic selection was stopped to avoid choosing the wrong DRAM configuration.");
+  if (!extracted.every(item => sameBytes(item.data, first.data))) {
+    throw new Error("Multiple GitHub Preloaders contain this eMMC CID but have different EMI data. Stopped for safety.");
   }
-
-  return {
-    name: first.name,
-    version: first.version,
-    data: first.data,
-    matchedBy: "HW Code filename prefix",
-    confidence: "chipset-only"
-  };
+  onProgress("eMMC CID matched GitHub Preloader: " + first.name + ".");
+  return { ...first, matchedBy: "eMMC CID", confidence: "CID match" };
 }

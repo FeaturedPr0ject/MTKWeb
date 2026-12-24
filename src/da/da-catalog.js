@@ -100,9 +100,9 @@ export async function findCompatibleDa(chip, onProgress = () => {}) {
   );
   if (!candidates.length) {
     const detail = failures.length ? " File errors: " + failures.join(" | ") : "";
-    throw new Error("No exact compatible DA entry found for DA Code " + hex(daHwCode) + " (HW " + hex(chip.hwCode) + "),
-      ", SubCode " + hex(chip.hwSubCode) + ", HWVer " + hex(effectiveHwVersion) +
-      ", SWVer " + hex(chip.swVersion) + "." + detail);
+    throw new Error("No exact compatible DA entry found for DA Code " + hex(daHwCode) +
+      " (HW " + hex(chip.hwCode) + "), SubCode " + hex(chip.hwSubCode) +
+      ", HWVer " + hex(effectiveHwVersion) + ", SWVer " + hex(chip.swVersion) + "." + detail);
   }
   const best = candidates[0];
   onProgress("Compatible entry found. Downloading selected DA file…");

@@ -1,24 +1,28 @@
-# Preloader and EMI payloads
+# Preloader and EMI lookup
 
-This directory contains bundled MediaTek preloader-related payloads used for inspection and automatic EMI extraction.
+MTKWeb searches the live public Preloader directory maintained by the upstream MTKClient project:
 
-## Supported inputs
+- Repository: https://github.com/bkerler/mtkclient
+- Directory: mtkclient/Loader/Preloader
 
-- Full preloader or firmware images, when their format is recognized.
-- MTKClient `MTK_BLOADER_INFO_v*` metadata files containing an `MTK_BIN` section. For this format, EMI extraction starts at the marker offset plus `0x0C`, following MTKClient's extraction logic.
-- XFlash preloader containers with a recognized EMI header and validated length fields.
+## Automatic lookup
 
-MTKWeb maintains a filename catalog in `src/mtk/preloader-catalog.js`. During XFlash Stage 2 initialization it searches for files whose four-digit filename prefix exactly matches the device HW Code, downloads only those candidates, validates their EMI sections, and stops if multiple candidates contain different EMI data.
+1. Read the target MediaTek HW Code from BROM.
+2. Query the GitHub directory and find filenames with the exact four-digit HW Code prefix.
+3. Download only matching candidates and extract/validate their EMI payloads.
+4. If no direct HW Code candidate is available, XFlash Stage 2 reads the eMMC CID and searches full Preloader images in the GitHub catalog for a CID match.
+5. If GitHub is unavailable, MTKWeb falls back to its own small catalog.
 
-**Important:** a filename/HW Code match identifies a chipset family, not necessarily the exact board, DRAM vendor, or firmware build. For stronger matching, select the exact device firmware's Preloader folder; MTKWeb can use eMMC CID matching for full preloader images. If no safe match can be established, initialization stops instead of guessing.
+The user does not need to select or upload a local firmware Preloader folder.
+
+**Important:** a filename/HW Code match identifies a chipset family, not necessarily the exact board, DRAM vendor, or firmware build. The CID fallback is stronger when a full Preloader image contains the device CID, but neither method guarantees successful DRAM initialization. If multiple different EMI payloads match, MTKWeb stops instead of guessing.
 
 ## Safety
 
-- These files are for parsing and RAM initialization research only.
-- Do not flash or write these files to a device.
-- Prefer payloads from the exact device and firmware version.
-- Keep original files unchanged and reject malformed or out-of-bounds sections.
+- These files are used for EMI extraction and RAM initialization research only.
+- Do not flash or write Preloader files to a device.
 - Finding an EMI section does not prove DA Stage 1 or Stage 2 compatibility.
-- Binary redistribution may have separate copyright or licensing restrictions; only include files that may legally be redistributed.
+- Binary redistribution may have separate copyright or licensing restrictions; MTKWeb downloads upstream files at runtime instead of mirroring the upstream catalog.
+- If the online catalog cannot establish a safe match, initialization stops with an error. No local folder is required.
 
-Accepted extensions may include `.bin` and `.img`.
+Accepted extensions include .bin and .img.

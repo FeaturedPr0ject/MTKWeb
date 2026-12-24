@@ -43,22 +43,40 @@ export async function downloadDaFile(name) {
 }
 
 
+async function inspectDaHeader(name) {
+  if (daCache.has(name)) return daCache.get(name);
+  const url = new URL(name, BASE_URL);
+  const head = await fetch(url, { method: "HEAD", cache: "force-cache" });
+  if (!head.ok) throw new Error("HTTP " + head.status);
+  const totalSize = Number(head.headers.get("content-length") || 0);
+  const range = await fetch(url, {
+    headers: { Range: "bytes=0-65535" },
+    cache: "force-cache"
+  });
+  if (!range.ok) throw new Error("HTTP " + range.status);
+  const bytes = await range.arrayBuffer();
+  const metadata = parseDaFile(bytes, name, totalSize || bytes.byteLength);
+  const result = { name, bytes: null, metadata, headerOnly: range.status === 206 };
+  daCache.set(name, result);
+  return result;
+}
+
 export async function findCompatibleDa(chip, onProgress = () => {}) {
   if (!chip || !Number.isInteger(chip.hwCode)) throw new Error("Chip identifiers are missing.");
   const effectiveHwVersion = chip.reportedHwVersion ?? chip.hwVersion;
   const failures = [];
   let completed = 0;
-  onProgress("Downloading and checking " + DA_FILES.length + " bundled DA files…");
+  onProgress("Checking DA headers (up to 64 KB per file)…");
   const results = await Promise.all(DA_FILES.map(async name => {
     try {
-      const loader = await downloadDaFile(name);
+      const loader = await inspectDaHeader(name);
       completed++;
-      onProgress("Checked " + completed + "/" + DA_FILES.length + " DA files…");
+      onProgress("Checked " + completed + "/" + DA_FILES.length + " DA headers…");
       return loader;
     } catch (error) {
       completed++;
       failures.push(name + ": " + error.message);
-      onProgress("Checked " + completed + "/" + DA_FILES.length + " DA files…");
+      onProgress("Checked " + completed + "/" + DA_FILES.length + " DA headers…");
       return null;
     }
   }));
@@ -84,7 +102,15 @@ export async function findCompatibleDa(chip, onProgress = () => {}) {
       ", SubCode " + hex(chip.hwSubCode) + ", HWVer " + hex(effectiveHwVersion) +
       ", SWVer " + hex(chip.swVersion) + "." + detail);
   }
-  return { ...candidates[0], candidateCount: candidates.length, scannedFiles: parsed.length };
+  const best = candidates[0];
+  onProgress("Compatible entry found. Downloading selected DA file…");
+  const fullLoader = await downloadDaFile(best.loader.name);
+  return {
+    loader: fullLoader,
+    entry: best.entry,
+    candidateCount: candidates.length,
+    scannedFiles: parsed.length
+  };
 }
 
 function hex(value) {

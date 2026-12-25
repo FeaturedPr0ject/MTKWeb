@@ -646,10 +646,14 @@ function showLockGuard(action) {
 }
 
 function syncPreviewControls() {
-  managerView.querySelectorAll("button, input, select, textarea").forEach(control => {
-    const isNavigation = control.classList.contains("nav-button");
-    control.disabled = previewMode && control !== exitPreviewButton && !isNavigation;
+  managerPanel.querySelectorAll("button, input, select, textarea").forEach(control => {
+    control.disabled = previewMode;
   });
+  document.querySelectorAll(".nav-button").forEach(button => {
+    button.disabled = false;
+    button.removeAttribute("disabled");
+  });
+  exitPreviewButton.disabled = false;
 }
 
 function showManager(info) {
@@ -799,6 +803,8 @@ managerPanel.addEventListener("keydown", event => {
 
 sidebarDisconnect.addEventListener("click", disconnect);
 
-document.querySelectorAll(".nav-button").forEach(button => {
-  button.addEventListener("click", () => renderManager(button.dataset.view));
+document.querySelector(".manager-nav").addEventListener("click", event => {
+  const button = event.target?.closest?.(".nav-button");
+  if (!button || !NAV_VIEWS[button.dataset.view]) return;
+  renderManager(button.dataset.view);
 });

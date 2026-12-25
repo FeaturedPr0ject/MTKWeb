@@ -727,31 +727,45 @@ export class MtkXFlash {
     }
     const resolved = this.resolveStorage(partition, length);
     if (resolved.length !== length) throw new Error("Write length exceeds the selected storage area.");
-    const paddedLength = Math.ceil(length / 512) * 512;
-    if (paddedLength > 0x8000000) throw new Error("Single write is limited to 128 MiB in this browser build.");
-    if (address + paddedLength > resolved.capacity) throw new Error("Padded write range exceeds the selected storage area.");
-    const padded = new Uint8Array(paddedLength);
-    padded.set(source.subarray(0, length));
-    const packetLength = this.packetLength.write || 0x10000;
+    const blockSize = this.storage.flashType === "emmc"
+      ? Number(this.storage.emmc?.blockSize)
+      : this.storage.flashType === "ufs"
+        ? Number(this.storage.ufs?.blockSize)
+        : this.storage.flashType === "nand"
+          ? Number(this.storage.nand?.pageSize)
+          : Number(this.storage.nor?.pageSize);
+    if (!Number.isSafeInteger(blockSize) || blockSize <= 0) {
+      throw new Error("The storage device reported an invalid write block size.");
+    }
+    if (address % blockSize !== 0 || length % blockSize !== 0) {
+      throw new Error("Write address and length must be aligned to the storage block size (" + blockSize + " bytes). Refusing to pad or overwrite adjacent data.");
+    }
+    if (length > 0x8000000) throw new Error("Single write is limited to 128 MiB in this browser build.");
+    if (address > resolved.capacity - length) throw new Error("Write range exceeds the selected storage area.");
+    const advertisedPacketLength = Number(this.packetLength?.write);
+    if (!Number.isSafeInteger(advertisedPacketLength) || advertisedPacketLength < blockSize) {
+      throw new Error("The DA reported an invalid write packet size.");
+    }
+    const packetLength = Math.floor(advertisedPacketLength / blockSize) * blockSize;
 
     await this.sendValue(XFLASH_COMMANDS.WRITE_DATA);
     await this.expectStatus(0, "WRITE_DATA");
-    await this.sendParameters(buildStorageParameters(resolved.storage, resolved.partType, address, paddedLength));
+    await this.sendParameters(buildStorageParameters(resolved.storage, resolved.partType, address, length));
 
     let offset = 0;
-    while (offset < padded.byteLength) {
-      const end = Math.min(offset + packetLength, padded.byteLength);
-      const chunk = padded.subarray(offset, end);
+    while (offset < source.byteLength) {
+      const end = Math.min(offset + packetLength, source.byteLength);
+      const chunk = source.subarray(offset, end);
       const params = [u32le(0), u32le(sum16(chunk)), chunk];
       await this.sendParameters(params);
       offset = end;
-      this.progress("Written " + offset + " / " + padded.byteLength + " bytes…");
+      this.progress("Written " + offset + " / " + source.byteLength + " bytes…");
     }
 
     const status = await this.readStatus();
     if (status !== 0) throw new Error("Flash write failed with status 0x" + status.toString(16));
     await this.sendDeviceControl(XFLASH_COMMANDS.CC_OPTIONAL_DOWNLOAD_ACT);
-    return { bytesWritten: length, paddedBytes: paddedLength };
+    return { bytesWritten: length };
   }
 
   async eraseFlash(options = {}) {

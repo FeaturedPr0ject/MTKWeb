@@ -145,6 +145,9 @@ function renderDevice(info) {
 function connectionFlowMarkup() {
   const initialized = activeSession?.initialized;
   const targetConfig = initialized?.targetConfig;
+  const chip = initialized?.chip;
+  const payloadFilename = chip?.loader || null;
+  const payloadPath = payloadFilename ? "Loader/payload/" + payloadFilename : null;
   const securityKnown = targetConfig?.available === true;
   const requiredFlags = securityKnown
     ? [
@@ -180,7 +183,10 @@ function connectionFlowMarkup() {
         ${stateRow("USB connection", activeDevice ? "Device opened and USB descriptors read." : "No device selected.", Boolean(activeDevice))}
         ${stateRow("BROM handshake", activeSession?.protocol ? "MediaTek sync completed on the selected USB interface." : "Handshake not completed.", Boolean(activeSession?.protocol))}
         ${stateRow("Chip and security query", initialized ? "Chip profile and GET_TARGET_CONFIG were queried read-only." : "Waiting for read-only identification.", Boolean(initialized))}
-        ${stateRow("BROM payload", payloadState)}
+        ${stateRow("BROM payload candidate", payloadPath
+          ? payloadPath + " · matched by chip database HW Code " + formatHex(chip.hwCode, 4) + "; file not opened or executed."
+          : "No chip-specific payload filename is registered for this HW Code.")}
+        ${stateRow("BROM payload execution", payloadState)}
         ${stateRow("Preloader stage", nextState + " · no Preloader image has been loaded.")}
         ${stateRow("DA V5 · DA1 · DA2", nextState + " · no DA binary has been transferred or executed.")}
         ${stateRow("XFlash", "Not started · requires an authorized DA session.")}
@@ -519,7 +525,11 @@ async function initializeReadOnly(device) {
     addLog("GET_TARGET_CONFIG: " + (targetConfig.available
       ? formatHex(targetConfig.raw, 8)
       : "unavailable"));
-    addLog("BROM payload stage not executed: this build has no verified authorized payload configured.");
+    const payloadFilename = chip.loader || null;
+    addLog(payloadFilename
+      ? "Chip database payload filename match: Loader/payload/" + payloadFilename + " (HW Code " + formatHex(chip.hwCode, 4) + ")."
+      : "No chip-specific payload filename is registered for HW Code " + formatHex(chip.hwCode, 4) + ".");
+    addLog("Payload match is metadata only: file was not opened, transferred, or executed.");
     addLog("Preloader image and DA V5 were not transferred or executed.");
     if (!targetConfig.available) {
       addLog("DA stage stopped: target security configuration could not be verified.");

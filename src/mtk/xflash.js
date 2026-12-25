@@ -681,8 +681,8 @@ export class MtkXFlash {
       throw new Error("Read range exceeds the selected storage area.");
     }
     if (length > 0x8000000) throw new Error("Single read is limited to 128 MiB in this browser build.");
-    if (this.chip.security?.configurationKnown === false) {
-      throw new Error("Target security configuration could not be read. Read is blocked until device security requirements are known.");
+    if (this.chip.security?.configurationKnown !== true) {
+      throw new Error("Target security configuration is unknown. Read is blocked until device security requirements are verified.");
     }
     await this.beginRead(address, length, resolved.storage, resolved.partType);
     const chunks = [];
@@ -714,9 +714,7 @@ export class MtkXFlash {
   async writeFlash(options = {}) {
     this.requireStage2();
     if (options.confirmed !== true) throw new Error("Flash writes require explicit confirmation.");
-    if (this.chip.security?.configurationKnown === false) {
-      throw new Error("Target security configuration could not be read. Write is blocked until device security requirements are known.");
-    }
+    this.assertMemoryWriteAuthorized("Flash operation");
     const partition = options.partition || "user";
     const address = Number(options.address ?? 0);
     if (!Number.isSafeInteger(address) || address < 0) throw new Error("Invalid flash write address.");
@@ -772,9 +770,7 @@ export class MtkXFlash {
   async eraseFlash(options = {}) {
     this.requireStage2();
     if (options.confirmed !== true) throw new Error("Flash erasure requires explicit confirmation.");
-    if (this.chip.security?.configurationKnown === false) {
-      throw new Error("Target security configuration could not be read. Erase is blocked until device security requirements are known.");
-    }
+    this.assertMemoryWriteAuthorized("Flash operation");
     const partition = options.partition || "user";
     const address = Number(options.address ?? 0);
     const length = Number(options.length);
@@ -802,6 +798,23 @@ export class MtkXFlash {
       throw new Error("Flash erase did not complete successfully. Status: 0x" + status.toString(16));
     }
     return { bytesErased: length };
+  }
+
+  assertMemoryWriteAuthorized(operation = "Flash write") {
+    const security = this.chip.security;
+    if (security?.configurationKnown !== true) {
+      throw new Error(operation + " blocked: target security configuration is unknown.");
+    }
+    const reasons = [];
+    if (security.sbc) reasons.push("SBC");
+    if (security.sla) reasons.push("SLA");
+    if (security.daa && !security.daaAuthenticated) reasons.push("DAA authentication");
+    if (security.certificateRequired && !security.certificateAccepted) reasons.push("certificate");
+    if (security.memoryWriteAuth) reasons.push("memory-write authorization");
+    if (reasons.length) {
+      throw new Error(operation + " blocked by target security: " + reasons.join(", ") + ".");
+    }
+    return true;
   }
 
   requireStage2() {

@@ -38,6 +38,8 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .button-secondary:hover:not(:disabled) { background: var(--surface); }
 .button:disabled { opacity: .45; cursor: not-allowed; }
 .button-small { min-height: 36px; padding: 0 14px; font-size: 12px; }
+#exit-preview-button { position: fixed; right: 24px; bottom: 24px; z-index: 1000; min-height: 44px; padding: 0 20px; border-color: var(--accent); color: #fff; background: var(--accent); box-shadow: 0 6px 22px rgba(20, 35, 55, .22); }
+#exit-preview-button:hover { background: #1e67b9; }
 .support-note { min-height: 18px; margin: 12px 0 26px; color: var(--muted); font-size: 13px; }
 .support-ok { color: var(--success) !important; }
 .support-error { color: var(--danger) !important; }

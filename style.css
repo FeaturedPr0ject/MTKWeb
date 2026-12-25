@@ -66,7 +66,10 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .nav-button { width: 100%; min-height: 44px; display: flex; align-items: center; gap: 12px; padding: 0 13px; border: 0; border-radius: 999px; color: #59636e; background: transparent; text-align: left; cursor: pointer; font-size: 13px; }
 .nav-button:hover { background: var(--surface); }
 .nav-button.active { color: var(--accent); background: var(--accent-soft); font-weight: 700; }
-.nav-icon { width: 22px; color: currentColor; font-size: 18px; text-align: center; }
+.nav-icon { width: 22px; height: 22px; flex: 0 0 22px; display: grid; place-items: center; color: currentColor; }
+.nav-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.nav-button[data-view="overview"] .nav-icon svg { fill: none; }
+.nav-button[data-view="overview"] .nav-icon svg path { fill: none; }
 .sidebar-bottom { display: flex; align-items: center; gap: 10px; margin-top: auto; padding: 16px 8px 0; border-top: 1px solid var(--line); }
 .connected-indicator { width: 9px; height: 9px; flex: 0 0 9px; border-radius: 50%; background: #20a36d; }
 .sidebar-bottom div { min-width: 0; flex: 1; }

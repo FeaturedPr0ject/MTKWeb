@@ -592,7 +592,11 @@ async function runXflashRead() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = "mtk-" + partition + "-0x" + address.toString(16) + ".bin";
+    const fileBase = (gptName || partition || "read")
+      .trim()
+      .replace(/[^a-zA-Z0-9._-]+/g, "_")
+      .replace(/^_+|_+$/g, "") || "read";
+    link.download = fileBase + ".bin";
     document.body.append(link);
     link.click();
     link.remove();

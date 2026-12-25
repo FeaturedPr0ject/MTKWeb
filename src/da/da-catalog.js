@@ -1,4 +1,4 @@
-import { parseDaFile } from "./da-parser.js?v=20261224-02";
+import { parseDaFile } from "./da-parser.js?v=20261225-03";
 
 export const DA_FILES = [
   "MTK_AllInOne_DA_2625.bin",
@@ -100,8 +100,9 @@ async function inspectDaHeader(name) {
   }
 }
 
-export async function findCompatibleDa(chip, onProgress = () => {}) {
+export async function findCompatibleDa(chip, onProgress = () => {}, options = {}) {
   if (!chip || !Number.isInteger(chip.hwCode)) throw new Error("Chip identifiers are missing.");
+  const includeBinary = options.includeBinary === true;
   const effectiveHwVersion = chip.reportedHwVersion ?? chip.hwVersion;
   const daHwCode = Number.isInteger(chip.dacode) ? chip.dacode : chip.hwCode;
   const failures = [];
@@ -144,13 +145,19 @@ export async function findCompatibleDa(chip, onProgress = () => {}) {
       ", HWVer " + hex(effectiveHwVersion) + ", SWVer " + hex(chip.swVersion) + "." + detail);
   }
   const best = candidates[0];
-  onProgress("Compatible entry found. Downloading selected DA file…");
-  const fullLoader = await downloadDaFile(best.loader.name);
+  let selectedLoader = best.loader;
+  if (includeBinary) {
+    onProgress("Metadata match found. Downloading the selected DA file because includeBinary was explicitly enabled…");
+    selectedLoader = await downloadDaFile(best.loader.name);
+  } else {
+    onProgress("Metadata match found. The DA binary was not downloaded or executed.");
+  }
   return {
-    loader: fullLoader,
+    loader: selectedLoader,
     entry: best.entry,
     candidateCount: candidates.length,
-    scannedFiles: parsed.length
+    scannedFiles: parsed.length,
+    metadataOnly: !includeBinary
   };
 }
 

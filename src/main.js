@@ -1,5 +1,5 @@
 import { MtkPreloader } from "./mtk/preloader.js?v=20261225-04";
-import { parseDaFile, formatDaEntry, formatHex } from "./da/da-parser.js?v=20261225-03";
+import { parseDaFile, formatHex } from "./da/da-parser.js?v=20261225-03";
 import { decodeMtkError } from "./mtk/error-codes.js?v=20261225-02";
 import {
   closeDevice,

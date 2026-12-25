@@ -1,5 +1,4 @@
 import { MtkPreloader } from "./mtk/preloader.js";
-import { readAuthorizedFile, formatFingerprint } from "./mtk/auth.js";
 import { MtkCrasher } from "./mtk/crasher.js";
 import { MtkXFlash } from "./mtk/xflash.js?v=20261224-04";
 import { findBundledEmiForChip, findBundledEmiByCid } from "./mtk/preloader-catalog.js?v=20261224-03";
@@ -145,22 +144,6 @@ function executeDaMarkup() {
         <div class="info-pair"><span>Selected DA</span><strong>${escapeHTML(selected.loader.name)}</strong></div>
         <div class="info-pair"><span>DA entry</span><strong>#${selected.entry.index}</strong></div>
         <div class="info-pair"><span>Matching entries</span><strong>${selected.candidateCount}</strong></div>
-      ` : ""}
-      ${chip?.security?.daa || chip?.security?.certificateRequired ? `
-        <div class="info-card" style="margin-top:14px">
-          <h3>Authorized authentication</h3>
-          <p>Only use signed authorization and certificate files supplied for this device. MTKWeb does not generate or bypass these credentials.</p>
-          ${chip.security.daa && !chip.security.daaAuthenticated ? `
-            <label for="mtk-auth-file">DA authorization file</label>
-            <input id="mtk-auth-file" type="file">
-          ` : ""}
-          ${chip.security.certificateRequired && !chip.security.certificateAccepted ? `
-            <label for="mtk-cert-file">Root certificate file</label>
-            <input id="mtk-cert-file" type="file">
-          ` : ""}
-          ${chip.security.sla ? `<p class="safety-note">SLA challenge handling is not ported. DA execution will remain blocked while SLA is required.</p>` : ""}
-          <button id="mtk-auth-button" class="button button-secondary" type="button">Send authorization files</button>
-        </div>
       ` : ""}
       ${chip?.security?.sla && !chip.security.daa && !chip.security.certificateRequired ? `<p class="safety-note">SLA challenge handling is not yet ported. DA transfer remains blocked on this target.</p>` : ""}
       ${chip && (!chip.isBrom || !chip.meid) ? `
@@ -742,44 +725,6 @@ async function runXflashErase() {
   if (!managerView.hidden) renderManager("erase");
 }
 
-async function runMtkAuthorization() {
-  const button = document.querySelector("#mtk-auth-button");
-  if (button) button.disabled = true;
-  try {
-    const preloader = autoDaResult?.preloader;
-    if (!preloader?.initialized || !preloader.info?.security) {
-      throw new Error("Preloader is not initialized.");
-    }
-    const authFile = document.querySelector("#mtk-auth-file")?.files?.[0];
-    const certFile = document.querySelector("#mtk-cert-file")?.files?.[0];
-
-    if (preloader.info.security.daa && !preloader.info.security.daaAuthenticated) {
-      if (!authFile) throw new Error("Choose the authorized DA authentication file.");
-      const authMaterial = await readAuthorizedFile(authFile, "DA AUTH");
-      await preloader.sendAuth(authMaterial.data);
-      addLog("DA AUTH file SHA-256: " + formatFingerprint(authMaterial.sha256));
-      preloader.info.security.daaAuthenticated = true;
-      addLog("Authorized DA authentication data accepted.");
-    }
-    if (preloader.info.security.certificateRequired && !preloader.info.security.certificateAccepted) {
-      if (!certFile) throw new Error("Choose the matching root certificate file.");
-      const certMaterial = await readAuthorizedFile(certFile, "root certificate");
-      await preloader.sendRootCert(certMaterial.data);
-      addLog("Root certificate SHA-256: " + formatFingerprint(certMaterial.sha256));
-      preloader.info.security.certificateAccepted = true;
-      addLog("Root certificate accepted.");
-    }
-    autoDaResult.chip.security = preloader.info.security;
-    autoDaState = "Supplied authorization material was accepted by the boot ROM.";
-    addLog(autoDaState);
-    showToast("Authorization accepted.");
-  } catch (error) {
-    addLog("Authorization failed: " + error.message);
-    showToast(error.message);
-  }
-  if (!managerView.hidden) renderManager("tools");
-}
-
 function showManager(info) {
   connectView.hidden = true;
   managerView.hidden = false;
@@ -867,7 +812,6 @@ managerPanel.addEventListener("click", event => {
   if (!button) return;
   if (button.id === "crash-to-brom-button") runMtkCrasher();
   else if (button.id === "reselect-mtk-device-button") reselectMtkDevice();
-  else if (button.id === "mtk-auth-button") runMtkAuthorization();
   else if (button.id === "xflash-load-da-button") runXflashDa();
   else if (button.id === "xflash-read-button") runXflashRead();
   else if (button.id === "xflash-write-button") runXflashWrite();

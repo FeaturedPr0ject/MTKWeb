@@ -35,6 +35,7 @@ let daAnalysis = null;
 let daAnalysisError = null;
 let decodedError = null;
 let decodedErrorInput = "";
+let payloadLookup = null;
 
 const NAV_VIEWS = Object.freeze({
   overview: "Overview",
@@ -97,6 +98,28 @@ function chipInfo() {
   return activeSession?.initialized?.chip || null;
 }
 
+async function checkPayloadFile(chip) {
+  const filename = chip?.loader;
+  if (!filename || !/^[a-zA-Z0-9._-]+$/.test(filename)) {
+    return { hwCode: chip?.hwCode, status: "unregistered", filename: null };
+  }
+
+  const url = "https://raw.githubusercontent.com/FeaturedPr0ject/MTKWeb/webusb/Loader/payload/" +
+    encodeURIComponent(filename);
+  try {
+    const response = await fetch(url, { method: "HEAD", cache: "no-store" });
+    return {
+      hwCode: chip.hwCode,
+      filename,
+      url,
+      status: response.ok ? "found" : response.status === 404 ? "missing" : "unverified",
+      httpStatus: response.status
+    };
+  } catch (error) {
+    return { hwCode: chip.hwCode, filename, url, status: "unverified", error: error.message };
+  }
+}
+
 function targetConfig() {
   return activeSession?.initialized?.targetConfig || null;
 }
@@ -148,6 +171,16 @@ function connectionFlowMarkup() {
   const chip = initialized?.chip;
   const payloadFilename = chip?.loader || null;
   const payloadPath = payloadFilename ? "Loader/payload/" + payloadFilename : null;
+  const payloadCheck = payloadLookup?.hwCode === chip?.hwCode ? payloadLookup : null;
+  const payloadDetail = !payloadPath
+    ? "No chip-specific filename is registered for this HW Code."
+    : payloadCheck?.status === "found"
+      ? payloadPath + " · file exists in the webusb branch (HEAD check only)."
+      : payloadCheck?.status === "missing"
+        ? payloadPath + " · file was not found in the webusb branch."
+        : payloadCheck?.status === "unverified"
+          ? payloadPath + " · filename matched; file existence could not be verified."
+          : payloadPath + " · matched by chip database; checking file existence.";
   const securityKnown = targetConfig?.available === true;
   const requiredFlags = securityKnown
     ? [
@@ -183,9 +216,7 @@ function connectionFlowMarkup() {
         ${stateRow("USB connection", activeDevice ? "Device opened and USB descriptors read." : "No device selected.", Boolean(activeDevice))}
         ${stateRow("BROM handshake", activeSession?.protocol ? "MediaTek sync completed on the selected USB interface." : "Handshake not completed.", Boolean(activeSession?.protocol))}
         ${stateRow("Chip and security query", initialized ? "Chip profile and GET_TARGET_CONFIG were queried read-only." : "Waiting for read-only identification.", Boolean(initialized))}
-        ${stateRow("BROM payload candidate", payloadPath
-          ? payloadPath + " · matched by chip database HW Code " + formatHex(chip.hwCode, 4) + "; file not opened or executed."
-          : "No chip-specific payload filename is registered for this HW Code.")}
+        ${stateRow("BROM payload candidate", payloadDetail + (chip ? " HW Code " + formatHex(chip.hwCode, 4) + "." : ""))}
         ${stateRow("BROM payload execution", payloadState)}
         ${stateRow("Preloader stage", nextState + " · no Preloader image has been loaded.")}
         ${stateRow("DA V5 · DA1 · DA2", nextState + " · no DA binary has been transferred or executed.")}
@@ -527,9 +558,17 @@ async function initializeReadOnly(device) {
       : "unavailable"));
     const payloadFilename = chip.loader || null;
     addLog(payloadFilename
-      ? "Chip database payload filename match: Loader/payload/" + payloadFilename + " (HW Code " + formatHex(chip.hwCode, 4) + ")."
+      ? "Chip database filename match: Loader/payload/" + payloadFilename + " (HW Code " + formatHex(chip.hwCode, 4) + ")."
       : "No chip-specific payload filename is registered for HW Code " + formatHex(chip.hwCode, 4) + ".");
-    addLog("Payload match is metadata only: file was not opened, transferred, or executed.");
+    payloadLookup = await checkPayloadFile(chip);
+    addLog(payloadLookup.status === "found"
+      ? "Payload candidate file exists in repository (HTTP HEAD): " + payloadLookup.filename + "."
+      : payloadLookup.status === "missing"
+        ? "Payload candidate file not found in repository: " + payloadLookup.filename + "."
+        : payloadLookup.status === "unverified"
+          ? "Payload candidate file existence could not be verified: " + (payloadLookup.error || "HTTP " + payloadLookup.httpStatus) + "."
+          : "No payload filename candidate is registered.");
+    addLog("Payload lookup only: no binary contents were downloaded, transferred, or executed.");
     addLog("Preloader image and DA V5 were not transferred or executed.");
     if (!targetConfig.available) {
       addLog("DA stage stopped: target security configuration could not be verified.");
@@ -612,6 +651,7 @@ function resetView() {
   activeDevice = null;
   activeInfo = null;
   activeSession = null;
+  payloadLookup = null;
   selectedDaFile = null;
   daAnalysis = null;
   daAnalysisError = null;

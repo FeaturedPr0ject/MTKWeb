@@ -12,7 +12,6 @@ import {
 const connectView = document.querySelector("#connect-view");
 const managerView = document.querySelector("#manager-view");
 const connectButton = document.querySelector("#connect-button");
-const disconnectButton = document.querySelector("#disconnect-button");
 const sidebarDisconnect = document.querySelector("#sidebar-disconnect");
 const browserSupport = document.querySelector("#browser-support");
 const deviceState = document.querySelector("#device-state");
@@ -663,7 +662,6 @@ function resetView() {
   connectView.hidden = false;
   managerView.hidden = true;
   connectButton.disabled = false;
-  disconnectButton.disabled = true;
   setState("Not connected", "idle");
   deviceSummary.textContent = "No device selected.";
   deviceSummary.className = "empty-state";
@@ -706,7 +704,6 @@ connectButton.addEventListener("click", async () => {
     const info = await openAndInspect(device);
     activeInfo = info;
     renderDevice(info);
-    disconnectButton.disabled = false;
     sidebarDeviceId.textContent = formatHex(info.vendorId, 4) + " · " + formatHex(info.productId, 4);
     addLog("USB device opened: " + formatHex(info.vendorId, 4) + " : " + formatHex(info.productId, 4));
     addLog("Detected USB mode: " + info.mode);
@@ -763,7 +760,6 @@ managerPanel.addEventListener("keydown", event => {
   }
 });
 
-disconnectButton.addEventListener("click", disconnect);
 sidebarDisconnect.addEventListener("click", disconnect);
 
 document.querySelectorAll(".nav-button").forEach(button => {

@@ -142,17 +142,35 @@ function executeDaMarkup() {
         <div class="info-pair"><span>Preloader XFlash capability</span><strong>${chip.preloaderCapabilities?.xflashSupport ? "Supported" : chip.preloaderCapabilities?.error ? "Unknown" : "Not advertised"}</strong></div>
       ` : ""}
       ${chip?.targetConfig ? `
+        <h3>Security preflight</h3>
         <div class="info-pair"><span>Bootloader version</span><strong>${chip.bootloaderVersion ?? "Unavailable"}</strong></div>
         <div class="info-pair"><span>BROM version</span><strong>${chip.bromVersion ?? "Unavailable"}</strong></div>
-        <div class="info-pair"><span>SBC</span><strong>${chip.targetConfig.sbc === undefined ? "Unknown" : chip.targetConfig.sbc ? "Enabled" : "Disabled"}</strong></div>
-        <div class="info-pair"><span>SLA</span><strong>${chip.targetConfig.sla === undefined ? "Unknown" : chip.targetConfig.sla ? "Enabled" : "Disabled"}</strong></div>
-        <div class="info-pair"><span>DAA</span><strong>${chip.targetConfig.daa === undefined ? "Unknown" : chip.targetConfig.daa ? "Enabled" : "Disabled"}</strong></div>
-        <div class="info-pair"><span>Memory read / write</span><strong>${chip.targetConfig.memread === undefined ? "Unknown" : (chip.targetConfig.memread ? "Read " : "No read ") + (chip.targetConfig.memwrite ? "/ Write" : "/ No write")}</strong></div>
+        <div class="info-pair"><span>GET_TARGET_CONFIG</span><strong>${chip.targetConfig.available ? "Read successfully" : "Unavailable — security state unknown"}</strong></div>
+        <div class="info-pair"><span>Raw security flags</span><strong>${chip.targetConfig.available ? "0x" + Number(chip.targetConfig.raw).toString(16).toUpperCase().padStart(8, "0") : "Unknown"}</strong></div>
+        <div class="info-pair"><span>SBC</span><strong>${chip.targetConfig.available ? chip.targetConfig.sbc ? "Enabled" : "Disabled" : "Unknown"}</strong></div>
+        <div class="info-pair"><span>SLA</span><strong>${chip.targetConfig.available ? chip.targetConfig.sla ? "Enabled" : "Disabled" : "Unknown"}</strong></div>
+        <div class="info-pair"><span>DAA</span><strong>${chip.targetConfig.available ? chip.targetConfig.daa ? "Enabled" : "Disabled" : "Unknown"}</strong></div>
+        <div class="info-pair"><span>Root certificate</span><strong>${chip.targetConfig.available ? chip.targetConfig.cert ? "Required" : "Not reported" : "Unknown"}</strong></div>
+        <div class="info-pair"><span>Memory read / write auth</span><strong>${chip.targetConfig.available ? (chip.targetConfig.memread ? "Read protected" : "Read not flagged") + " / " + (chip.targetConfig.memwrite ? "Write protected" : "Write not flagged") : "Unknown"}</strong></div>
+        <div class="info-pair"><span>Security query status</span><strong>${chip.targetConfig.available ? "Status 0x" + Number(chip.targetConfig.status).toString(16).toUpperCase() : escapeHTML(chip.targetConfig.error || "Not available")}</strong></div>
+      ` : ""}
+      ${chip ? `
+        <h3>Chip address profile (reference only)</h3>
+        <div class="info-pair"><span>DA payload address</span><strong>${chip.daPayloadAddress == null ? "Not in chip database" : "0x" + Number(chip.daPayloadAddress).toString(16).toUpperCase()}</strong></div>
+        <div class="info-pair"><span>BROM payload address</span><strong>${chip.bromPayloadAddress == null ? "Not in chip database" : "0x" + Number(chip.bromPayloadAddress).toString(16).toUpperCase()}</strong></div>
+        <div class="info-pair"><span>Watchdog register</span><strong>${chip.watchdog == null ? "Not in chip database" : "0x" + Number(chip.watchdog).toString(16).toUpperCase()}</strong></div>
+        <p class="safety-note">Chip database addresses are reference values, not proof that RAM is mapped or writable on this device. No memory probe or write is performed during preflight.</p>
       ` : ""}
       ${selected ? `
         <div class="info-pair"><span>Selected DA</span><strong>${escapeHTML(selected.loader.name)}</strong></div>
+        <div class="info-pair"><span>DA format / version</span><strong>${escapeHTML(selected.loader.metadata.format + " / " + selected.loader.metadata.version)}</strong></div>
         <div class="info-pair"><span>DA entry</span><strong>#${selected.entry.index}</strong></div>
         <div class="info-pair"><span>Matching entries</span><strong>${selected.candidateCount}</strong></div>
+        <h3>DA RAM regions — parsed from this DA file</h3>
+        ${selected.entry.regions.map((region, index) => `
+          <div class="info-pair"><span>Region ${index}${index === 1 ? " · DA1 / Stage 1" : index === 2 ? " · DA2 / Stage 2" : ""}</span><strong>Address 0x${Number(region.startAddress).toString(16).toUpperCase().padStart(8, "0")} · Size 0x${Number(region.length).toString(16).toUpperCase()} · File offset 0x${Number(region.bufferOffset).toString(16).toUpperCase()}</strong></div>
+        `).join("")}
+        <p class="safety-note">DA1/DA2 addresses above come from the selected DA entry matched against this chip's HW Code, SubCode, HW Version and SW Version. They are displayed for inspection only; the app does not send DA or jump to these addresses during preflight.</p>
       ` : ""}
       ${chip?.security?.sla && !chip.security.daa && !chip.security.certificateRequired ? `<p class="safety-note">SLA challenge handling is not yet ported. DA transfer remains blocked on this target.</p>` : ""}
       ${chip && !chip.isBrom ? `

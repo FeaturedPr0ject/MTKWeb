@@ -647,7 +647,8 @@ function showLockGuard(action) {
 
 function syncPreviewControls() {
   managerView.querySelectorAll("button, input, select, textarea").forEach(control => {
-    control.disabled = previewMode && control !== exitPreviewButton;
+    const isNavigation = control.classList.contains("nav-button");
+    control.disabled = previewMode && control !== exitPreviewButton && !isNavigation;
   });
 }
 
@@ -799,7 +800,5 @@ managerPanel.addEventListener("keydown", event => {
 sidebarDisconnect.addEventListener("click", disconnect);
 
 document.querySelectorAll(".nav-button").forEach(button => {
-  button.addEventListener("click", () => {
-    if (!previewMode) renderManager(button.dataset.view);
-  });
+  button.addEventListener("click", () => renderManager(button.dataset.view));
 });

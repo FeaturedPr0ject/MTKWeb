@@ -13,6 +13,7 @@ const connectView = document.querySelector("#connect-view");
 const managerView = document.querySelector("#manager-view");
 const connectButton = document.querySelector("#connect-button");
 const sidebarDisconnect = document.querySelector("#sidebar-disconnect");
+const previewButton = document.querySelector("#preview-button");
 const browserSupport = document.querySelector("#browser-support");
 const deviceState = document.querySelector("#device-state");
 const deviceSummary = document.querySelector("#device-summary");
@@ -22,6 +23,7 @@ const viewTitle = document.querySelector("#view-title");
 const sidebarDeviceId = document.querySelector("#sidebar-device-id");
 const managerStatus = document.querySelector("#manager-status");
 
+let previewMode = false;
 let activeDevice = null;
 let activeInfo = null;
 let activeSession = null;
@@ -479,7 +481,7 @@ function logsMarkup() {
 }
 
 function renderManager(view = "overview") {
-  if (!activeInfo) return;
+  if (!activeInfo && !previewMode) return;
   currentView = NAV_VIEWS[view] ? view : "overview";
   viewTitle.textContent = NAV_VIEWS[currentView];
   managerStatus.textContent = handshakeState;
@@ -642,13 +644,27 @@ function showLockGuard(action) {
 }
 
 function showManager(info) {
+  previewMode = false;
+  sidebarDisconnect.hidden = false;
   connectView.hidden = true;
   managerView.hidden = false;
   sidebarDeviceId.textContent = formatHex(info.vendorId, 4) + " · " + formatHex(info.productId, 4);
   renderManager("overview");
 }
 
+function showManagerPreview() {
+  previewMode = true;
+  connectView.hidden = true;
+  managerView.hidden = false;
+  sidebarDeviceId.textContent = "Preview · no USB";
+  sidebarDisconnect.hidden = true;
+  managerStatus.textContent = "Preview mode · no device connected";
+  renderManager("overview");
+}
+
 function resetView() {
+  previewMode = false;
+  sidebarDisconnect.hidden = false;
   activeDevice = null;
   activeInfo = null;
   activeSession = null;
@@ -691,6 +707,8 @@ if (isWebUsbSupported()) {
   browserSupport.classList.add("support-error");
   connectButton.disabled = true;
 }
+
+previewButton.addEventListener("click", showManagerPreview);
 
 connectButton.addEventListener("click", async () => {
   connectButton.disabled = true;

@@ -803,8 +803,10 @@ managerPanel.addEventListener("keydown", event => {
 
 sidebarDisconnect.addEventListener("click", disconnect);
 
-document.querySelector(".manager-nav").addEventListener("click", event => {
-  const button = event.target?.closest?.(".nav-button");
-  if (!button || !NAV_VIEWS[button.dataset.view]) return;
-  renderManager(button.dataset.view);
+document.querySelectorAll(".nav-button").forEach(button => {
+  button.addEventListener("click", () => {
+    const view = button.dataset.view;
+    if (!NAV_VIEWS[view]) return;
+    renderManager(view);
+  });
 });

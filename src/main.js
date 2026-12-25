@@ -142,6 +142,53 @@ function renderDevice(info) {
   }
 }
 
+function connectionFlowMarkup() {
+  const initialized = activeSession?.initialized;
+  const targetConfig = initialized?.targetConfig;
+  const securityKnown = targetConfig?.available === true;
+  const requiredFlags = securityKnown
+    ? [
+        targetConfig.sbc && "SBC",
+        targetConfig.sla && "SLA",
+        targetConfig.daa && "DAA",
+        targetConfig.cert && "root certificate"
+      ].filter(Boolean)
+    : [];
+  const authorizationRequired = requiredFlags.length > 0;
+  const securityBlocked = !securityKnown || authorizationRequired;
+  const payloadState = !securityKnown
+    ? "Blocked · security configuration unknown"
+    : authorizationRequired
+      ? "Blocked · authorization required (" + requiredFlags.join(" / ") + ")"
+      : "Not run · no verified authorized payload configured";
+  const nextState = securityBlocked
+    ? "Stopped at security gate"
+    : "Waiting · no payload was executed";
+  const stateRow = (label, detail, complete = false) => `
+    <div class="security-row">
+      <div><strong>${escapeHTML(label)}</strong><small>${escapeHTML(detail)}</small></div>
+      <span class="flag flag-${complete ? "enabled" : "unknown"}">${complete ? "Completed" : "Not run"}</span>
+    </div>`;
+
+  return `
+    <article class="info-card section-gap">
+      <div class="card-heading">
+        <div><h2>Connection pipeline</h2><p>Automatic status after USB connection</p></div>
+        <span class="flag flag-${securityBlocked ? "unknown" : "enabled"}">${securityBlocked ? "Authorization gate" : "Inspection only"}</span>
+      </div>
+      <div class="security-list">
+        ${stateRow("USB connection", activeDevice ? "Device opened and USB descriptors read." : "No device selected.", Boolean(activeDevice))}
+        ${stateRow("BROM handshake", activeSession?.protocol ? "MediaTek sync completed on the selected USB interface." : "Handshake not completed.", Boolean(activeSession?.protocol))}
+        ${stateRow("Chip and security query", initialized ? "Chip profile and GET_TARGET_CONFIG were queried read-only." : "Waiting for read-only identification.", Boolean(initialized))}
+        ${stateRow("BROM payload", payloadState)}
+        ${stateRow("Preloader stage", nextState + " · no Preloader image has been loaded.")}
+        ${stateRow("DA V5 · DA1 · DA2", nextState + " · no DA binary has been transferred or executed.")}
+        ${stateRow("XFlash", "Not started · requires an authorized DA session.")}
+      </div>
+      <p class="notice notice-warning">This build performs USB/BROM identification only. It does not execute exploit payloads or bypass SBC, SLA, DAA, or certificate checks.</p>
+    </article>`;
+}
+
 function overviewMarkup() {
   const chip = chipInfo();
   const protocol = activeSession?.protocol;
@@ -187,13 +234,14 @@ function overviewMarkup() {
         ${deviceRows.map(([label, value]) => infoPair(label, value)).join("")}
       </article>
     </div>
+    ${connectionFlowMarkup()}
     <article class="info-card section-gap">
       <div class="card-heading">
         <div><h2>Session mode</h2><p>Read-only identification and metadata inspection</p></div>
         <span class="flag flag-enabled">No flash commands</span>
       </div>
       <p class="muted-copy">${initialized
-        ? "The Preloader/BROM information query completed. DA transfer, DA execution, storage writes and erase operations are not started."
+        ? "Read-only MTK protocol queries completed. No BROM payload, Preloader image, or DA was transferred or executed."
         : "Connect a MediaTek device in BROM or supported Preloader mode to read chip and security information."}</p>
     </article>`;
 }
@@ -436,8 +484,11 @@ async function initializeReadOnly(device) {
       readSocId: false,
       initializeIot: false,
       onProgress: message => {
-        handshakeState = message;
-        addLog(message);
+        const displayMessage = message === "Preloader initialization completed."
+          ? "Read-only MTK protocol queries completed (no Preloader image loaded)."
+          : message;
+        handshakeState = displayMessage;
+        addLog(displayMessage);
         if (!managerView.hidden) renderManager(currentView);
       }
     });
@@ -450,11 +501,33 @@ async function initializeReadOnly(device) {
     });
     activeSession = { protocol, preloader, initialized };
     const chip = initialized.chip;
-    handshakeState = "Read-only initialization completed.";
+    const targetConfig = initialized.targetConfig;
+    const requiredFlags = targetConfig.available
+      ? [
+          targetConfig.sbc && "SBC",
+          targetConfig.sla && "SLA",
+          targetConfig.daa && "DAA",
+          targetConfig.cert && "root certificate"
+        ].filter(Boolean)
+      : [];
+    handshakeState = targetConfig.available
+      ? requiredFlags.length
+        ? "Security gate: valid vendor authorization required."
+        : "Read-only MTK identification completed; payload and DA not started."
+      : "Security gate: target security configuration is unknown.";
     addLog("Chip identified: " + (chip.name || "Unknown") + " · HW " + formatHex(chip.hwCode, 4));
-    addLog("GET_TARGET_CONFIG: " + (initialized.targetConfig.available
-      ? formatHex(initialized.targetConfig.raw, 8)
+    addLog("GET_TARGET_CONFIG: " + (targetConfig.available
+      ? formatHex(targetConfig.raw, 8)
       : "unavailable"));
+    addLog("BROM payload stage not executed: this build has no verified authorized payload configured.");
+    addLog("Preloader image and DA V5 were not transferred or executed.");
+    if (!targetConfig.available) {
+      addLog("DA stage stopped: target security configuration could not be verified.");
+    } else if (requiredFlags.length) {
+      addLog("DA stage stopped: authorization required for " + requiredFlags.join(" / ") + ".");
+    } else {
+      addLog("DA stage not started: an approved DA and authorized execution path are not configured.");
+    }
   } catch (error) {
     handshakeState = "Initialization failed: " + error.message;
     activeSession = protocol ? { protocol, preloader, initialized: null, error } : null;

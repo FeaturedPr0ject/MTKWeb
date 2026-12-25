@@ -449,13 +449,11 @@ function lockUnlockMarkup() {
     </article>
     <div class="lock-grid section-gap">
       <article class="info-card lock-card">
-        <div class="lock-icon">L</div>
         <h2>Lock device</h2>
         <p>Locking can erase user data or affect boot state on some devices. This action is not implemented.</p>
         <button class="button button-secondary lock-action" type="button" data-lock-action="lock">Lock</button>
       </article>
       <article class="info-card lock-card">
-        <div class="lock-icon">U</div>
         <h2>Unlock device</h2>
         <p>Unlocking can wipe data and requires a supported, authorized device procedure. This action is not implemented.</p>
         <button class="button button-secondary lock-action" type="button" data-lock-action="unlock">Unlock</button>

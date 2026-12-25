@@ -7,6 +7,7 @@ export class MtkUsbTransport {
     this.outputEndpoint = pair.output.endpointNumber;
     this.maxPacketSize = pair.input.packetSize || 64;
     this.maxReadSize = 0x10000;
+    this.maxWriteSize = 0x10000;
     this.closed = false;
     this.claimed = true;
   }
@@ -20,6 +21,9 @@ export class MtkUsbTransport {
   async write(data) {
     this.ensureOpen();
     const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+    if (bytes.byteLength > this.maxWriteSize) {
+      throw new Error("USB write exceeds the 64 KiB transport limit.");
+    }
     const result = await this.device.transferOut(this.outputEndpoint, bytes);
     if (result.status !== "ok" || result.bytesWritten !== bytes.byteLength) {
       throw new Error("USB write failed: " + result.status + " (" + result.bytesWritten + "/" + bytes.byteLength + ").");
@@ -52,6 +56,10 @@ export class MtkUsbTransport {
       offset += Math.min(count, length - offset);
     }
     return output;
+  }
+
+  async read(length) {
+    return this.readExact(length);
   }
 
   async echo(data) {

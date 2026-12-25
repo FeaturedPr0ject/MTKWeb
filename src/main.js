@@ -146,14 +146,23 @@ function overviewMarkup() {
   const chip = chipInfo();
   const protocol = activeSession?.protocol;
   const initialized = activeSession?.initialized;
+  const capabilities = chip?.preloaderCapabilities;
   const rows = [
     ["Chip profile", chip?.name || "Not identified"],
+    ["Chip database", chip ? chip.supported ? "Known profile" : "Unknown profile" : "Unavailable"],
     ["HW Code", chip ? formatHex(chip.hwCode, 4) : "Unavailable"],
     ["DA Code", chip ? formatHex(chip.dacode ?? chip.hwCode, 4) : "Unavailable"],
     ["HW SubCode", chip ? formatHex(chip.hwSubCode, 4) : "Unavailable"],
     ["HW Version", chip ? formatHex(chip.reportedHwVersion ?? chip.hwVersion, 4) : "Unavailable"],
     ["SW Version", chip ? formatHex(chip.swVersion, 4) : "Unavailable"],
-    ["DA mode profile", chip?.effectiveDaMode || chip?.damode || "Unknown"]
+    ["HW/SW version query", chip ? chip.hwSwVersionReadOk === false ? "Failed" : "Completed" : "Unavailable"],
+    ["DA mode profile", chip?.effectiveDaMode || chip?.damode || "Unknown"],
+    ["DA RAM payload address", chip?.daPayloadAddress != null ? formatHex(chip.daPayloadAddress) : "Unknown"],
+    ["BROM RAM payload address", chip?.bromPayloadAddress != null ? formatHex(chip.bromPayloadAddress) : "Unknown"],
+    ["Watchdog register profile", chip?.watchdog != null ? formatHex(chip.watchdog) : "Unknown"],
+    ["Bootloader version", initialized?.bootloaderVersion != null ? formatHex(initialized.bootloaderVersion, 2) : "Unavailable"],
+    ["BROM version", initialized?.bromVersion != null ? formatHex(initialized.bromVersion, 2) : "Unavailable"],
+    ["Preloader XFlash capability", capabilities?.xflashSupport === true ? "Supported" : capabilities?.error ? "Unknown" : "Not advertised"]
   ];
   const deviceRows = [
     ["Product", activeInfo?.productName || "Unknown"],
@@ -161,7 +170,10 @@ function overviewMarkup() {
     ["USB Vendor ID", activeInfo ? formatHex(activeInfo.vendorId, 4) : "Unknown"],
     ["USB Product ID", activeInfo ? formatHex(activeInfo.productId, 4) : "Unknown"],
     ["USB mode", activeInfo?.mode || "Unknown"],
-    ["BROM handshake", handshakeState]
+    ["BROM handshake", handshakeState],
+    ["USB interface", protocol?.interfaceNumber ?? "Unavailable"],
+    ["Bulk IN endpoint", protocol?.endpointIn ?? "Unavailable"],
+    ["Bulk OUT endpoint", protocol?.endpointOut ?? "Unavailable"]
   ];
 
   return `
@@ -173,9 +185,6 @@ function overviewMarkup() {
       <article class="info-card">
         <h2>USB session</h2>
         ${deviceRows.map(([label, value]) => infoPair(label, value)).join("")}
-        ${protocol ? infoPair("USB interface", protocol.interfaceNumber) : ""}
-        ${protocol ? infoPair("Bulk IN endpoint", protocol.endpointIn) : ""}
-        ${protocol ? infoPair("Bulk OUT endpoint", protocol.endpointOut) : ""}
       </article>
     </div>
     <article class="info-card section-gap">

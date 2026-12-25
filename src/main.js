@@ -14,6 +14,7 @@ const managerView = document.querySelector("#manager-view");
 const connectButton = document.querySelector("#connect-button");
 const sidebarDisconnect = document.querySelector("#sidebar-disconnect");
 const previewButton = document.querySelector("#preview-button");
+const exitPreviewButton = document.querySelector("#exit-preview-button");
 const browserSupport = document.querySelector("#browser-support");
 const deviceState = document.querySelector("#device-state");
 const deviceSummary = document.querySelector("#device-summary");
@@ -646,6 +647,7 @@ function showLockGuard(action) {
 function showManager(info) {
   previewMode = false;
   sidebarDisconnect.hidden = false;
+  exitPreviewButton.hidden = true;
   connectView.hidden = true;
   managerView.hidden = false;
   sidebarDeviceId.textContent = formatHex(info.vendorId, 4) + " · " + formatHex(info.productId, 4);
@@ -658,6 +660,7 @@ function showManagerPreview() {
   managerView.hidden = false;
   sidebarDeviceId.textContent = "Preview · no USB";
   sidebarDisconnect.hidden = true;
+  exitPreviewButton.hidden = false;
   managerStatus.textContent = "Preview mode · no device connected";
   renderManager("overview");
 }
@@ -665,6 +668,7 @@ function showManagerPreview() {
 function resetView() {
   previewMode = false;
   sidebarDisconnect.hidden = false;
+  exitPreviewButton.hidden = true;
   activeDevice = null;
   activeInfo = null;
   activeSession = null;
@@ -709,6 +713,12 @@ if (isWebUsbSupported()) {
 }
 
 previewButton.addEventListener("click", showManagerPreview);
+exitPreviewButton.addEventListener("click", () => {
+  if (!previewMode) return;
+  addLog("Manager preview closed. No USB session was changed.");
+  resetView();
+  showToast("Preview closed.");
+});
 
 connectButton.addEventListener("click", async () => {
   connectButton.disabled = true;

@@ -495,6 +495,7 @@ function renderManager(view = "overview") {
     logs: logsMarkup
   };
   managerPanel.innerHTML = views[currentView]();
+  syncPreviewControls();
 
   document.querySelectorAll(".nav-button").forEach(button => {
     const active = button.dataset.view === currentView;
@@ -644,6 +645,12 @@ function showLockGuard(action) {
   showToast(label + " is interface-only in this build. No command was sent.");
 }
 
+function syncPreviewControls() {
+  managerView.querySelectorAll("button, input, select, textarea").forEach(control => {
+    control.disabled = previewMode && control !== exitPreviewButton;
+  });
+}
+
 function showManager(info) {
   previewMode = false;
   sidebarDisconnect.hidden = false;
@@ -758,7 +765,7 @@ connectButton.addEventListener("click", async () => {
 
 managerPanel.addEventListener("click", event => {
   const button = event.target?.closest?.("button");
-  if (!button) return;
+  if (!button || previewMode) return;
 
   if (button.id === "analyze-da-button") analyzeSelectedDa();
   else if (button.id === "clear-da-button") {
@@ -774,7 +781,7 @@ managerPanel.addEventListener("click", event => {
 });
 
 managerPanel.addEventListener("change", event => {
-  if (event.target?.id !== "da-file-input") return;
+  if (previewMode || event.target?.id !== "da-file-input") return;
   selectedDaFile = event.target.files?.[0] || null;
   daAnalysis = null;
   daAnalysisError = null;
@@ -782,6 +789,7 @@ managerPanel.addEventListener("change", event => {
 });
 
 managerPanel.addEventListener("keydown", event => {
+  if (previewMode) return;
   if (event.target?.id === "error-code-input" && event.key === "Enter") {
     event.preventDefault();
     decodeErrorFromInput();
@@ -791,5 +799,7 @@ managerPanel.addEventListener("keydown", event => {
 sidebarDisconnect.addEventListener("click", disconnect);
 
 document.querySelectorAll(".nav-button").forEach(button => {
-  button.addEventListener("click", () => renderManager(button.dataset.view));
+  button.addEventListener("click", () => {
+    if (!previewMode) renderManager(button.dataset.view);
+  });
 });

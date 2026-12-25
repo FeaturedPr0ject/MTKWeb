@@ -1,5 +1,4 @@
 import { MtkPreloader } from "./mtk/preloader.js";
-import { MtkCrasher } from "./mtk/crasher.js";
 import { MtkXFlash } from "./mtk/xflash.js?v=20261224-04";
 import { findBundledEmiForChip, findBundledEmiByCid } from "./mtk/preloader-catalog.js?v=20261224-03";
 import { findCompatibleDa } from "./da/da-catalog.js?v=20261224-02";
@@ -61,6 +60,15 @@ function addLog(message) {
   if (logLines.length > 250) logLines = logLines.slice(-250);
 }
 
+function isUnprotectedTarget(chip) {
+  const security = chip?.security;
+  return security?.configurationKnown === true &&
+    security.sbc === false &&
+    security.sla === false &&
+    security.daa === false &&
+    security.certificateRequired === false;
+}
+
 function renderDevice(info) {
   deviceSummary.className = "device-details";
   deviceSummary.innerHTML = "";
@@ -102,7 +110,7 @@ function overviewMarkup() {
         <div class="info-pair"><span>USB mode</span><strong>${escapeHTML(info.mode)}</strong></div>
         <div class="info-pair"><span>USB interface</span><strong>${info.configurations.length} configuration(s)</strong></div>
         <div class="info-pair"><span>BROM handshake</span><strong>${escapeHTML(autoDaResult ? "Successful" : autoDaState)}</strong></div>
-        <div class="info-pair"><span>DA status</span><strong>${escapeHTML(autoDaResult ? "Compatible entry selected · not executed" : "Not started")}</strong></div>
+        <div class="info-pair"><span>DA status</span><strong>${escapeHTML(autoDaResult?.xflash?.stage2Ready && activeDevice?.opened ? "DA Stage 2 active · USB session verified" : autoDaResult?.selection ? "Compatible DA selected · not executed" : "Not started")}</strong></div>
       </article>
     </div>
     <div class="placeholder-card" style="margin-top:16px">
@@ -114,6 +122,7 @@ function overviewMarkup() {
 function executeDaMarkup() {
   const chip = autoDaResult?.chip;
   const selected = autoDaResult?.selection;
+  const authorizedForDa = isUnprotectedTarget(chip);
   return `
     <article class="info-card" style="margin-top:16px">
       <h2>Automatic Download Agent</h2>
@@ -146,8 +155,7 @@ function executeDaMarkup() {
         <div class="info-pair"><span>Matching entries</span><strong>${selected.candidateCount}</strong></div>
       ` : ""}
       ${chip?.security?.sla && !chip.security.daa && !chip.security.certificateRequired ? `<p class="safety-note">SLA challenge handling is not yet ported. DA transfer remains blocked on this target.</p>` : ""}
-      ${chip && (!chip.isBrom || !chip.meid) ? `
-        <button id="crash-to-brom-button" class="button button-primary" type="button">Try MTKClient crash modes</button>
+      ${chip && !chip.isBrom ? `
         <button id="reselect-mtk-device-button" class="button button-secondary" type="button">Select reconnected device</button>
       ` : ""}
       ${chip?.isBrom ? `<p class="safety-note">BROM mode confirmed by GET_BL_VER.</p>` : ""}
@@ -169,9 +177,9 @@ function executeDaMarkup() {
             <div class="info-pair"><span>GPT partitions</span><strong>${autoDaResult.xflash.storage.gpt?.partitions.length ?? "Unavailable"}</strong></div>
             ${autoDaResult.xflash.storage.gptError ? `<p class="safety-note">${escapeHTML(autoDaResult.xflash.storage.gptError)}</p>` : ""}
           ` : ""}
-          ${selected.loader.metadata.version !== "V6" && !autoDaResult?.xflash?.stage2Ready ? `
+          ${selected.loader.metadata.version !== "V6" && !autoDaResult?.xflash?.stage2Ready && authorizedForDa ? `
             <button id="xflash-load-da-button" class="button button-primary" type="button">${autoDaResult?.xflash?.stage1Ready ? "Continue to DA Stage 2" : "Send DA Stage 1 and start Stage 2"}</button>
-          ` : autoDaResult?.xflash?.stage2Ready ? `<p class="safety-note">DA Stage 2 is active. Use Read flash, Write flash, or Erase from the navigation.</p>` : ""}
+          ` : autoDaResult?.xflash?.stage2Ready ? `<p class="safety-note">DA Stage 2 is active on the current USB session. Use Read flash, Write flash, or Erase from the navigation.</p>` : !authorizedForDa ? `<p class="safety-note">DA transfer blocked: SBC/SLA/DAA/CERT protection is enabled or the security state is unknown. Use an OEM-authorized AUTH/CERT workflow; MTKWeb will not try payloads to bypass these checks.</p>` : ""}
         </div>
       ` : ""}
       <p class="safety-note">Flash operations are available only after a verified XFlash Stage 2 session. Legacy and XML DA modes are handled separately.</p>
@@ -418,11 +426,7 @@ async function autoInitializeBrom(device) {
     addLog(autoDaState);
   }
   const security = autoDaResult?.chip?.security;
-  const confirmedUnprotected = security?.configurationKnown === true &&
-    security.sbc === false &&
-    security.sla === false &&
-    security.daa === false &&
-    security.certificateRequired === false;
+  const confirmedUnprotected = isUnprotectedTarget(autoDaResult?.chip);
 
   if (autoDaResult?.selection && confirmedUnprotected) {
     autoDaState = "No SBC/SLA/DAA/CERT protection detected. Automatically starting compatible XFlash DA…";
@@ -431,103 +435,14 @@ async function autoInitializeBrom(device) {
     await runXflashDa();
   } else if (autoDaResult?.selection) {
     const reason = security?.configurationKnown !== true
-      ? "Security configuration is unknown; automatic DA transfer is blocked."
-      : "Device security requires authorization; automatic DA transfer is blocked.";
+      ? "Security configuration is unknown; DA transfer is blocked pending authorization."
+      : "Device security requires OEM authorization; DA transfer is blocked.";
+
     autoDaState = reason;
     addLog(reason);
   }
 
   if (!managerView.hidden) renderManager(currentView);
-}
-
-async function runMtkCrasher() {
-  const button = document.querySelector("#crash-to-brom-button");
-  if (button) button.disabled = true;
-  const initial = autoDaResult?.preloader;
-  if (!initial) {
-    showToast("Preloader is not initialized.");
-    return;
-  }
-
-  autoDaState = "Starting MTKClient crash sequence…";
-  addLog(autoDaState);
-  renderManager("tools");
-
-  try {
-    const crasher = new MtkCrasher(initial, {
-      onProgress: message => {
-        autoDaState = message;
-        addLog(message);
-        if (!managerView.hidden) renderManager("tools");
-      }
-    });
-
-    const result = await crasher.run(async ({ mode }) => {
-      autoDaState = "Waiting for BROM USB device after crash mode " + mode + "…";
-      addLog(autoDaState);
-      const device = await waitForMtkReconnect({
-        previousDevice: activeDevice,
-        productIds: [0x0003, 0xf200, 0xd1e9, 0xd1e2, 0xd1ec, 0xd1dd],
-        timeoutMs: 9000
-      });
-      if (!device) {
-        addLog("No authorized BROM re-enumeration was detected for crash mode " + mode + ".");
-        return null;
-      }
-
-      activeDevice = device;
-      activeInfo = await openAndInspect(device);
-      renderDevice(activeInfo);
-      sidebarDeviceId.textContent = activeInfo.vendorId + " · " + activeInfo.productId;
-      addLog("Reconnected as " + activeInfo.vendorId + " : " + activeInfo.productId + ".");
-      const protocol = await runBromHandshake(device);
-      const next = new MtkPreloader(protocol.transport, {
-        onProgress: message => {
-          autoDaState = message;
-          addLog(message);
-          if (!managerView.hidden) renderManager("tools");
-        }
-      });
-      const initialized = await next.initialize();
-      const chip = {
-        ...initialized.chip,
-        targetConfig: initialized.targetConfig,
-        bootloaderVersion: initialized.bootloaderVersion,
-        bromVersion: initialized.bromVersion,
-        isBrom: initialized.isBrom,
-        meid: initialized.meid,
-        socid: initialized.socid,
-        security: initialized.security
-      };
-      autoDaResult = { ...autoDaResult, chip, preloader: next, initialized };
-      if (initialized.isBrom) {
-        const selection = await findCompatibleDa(chip, message => {
-          autoDaState = message;
-          addLog(message);
-        });
-        autoDaResult.selection = selection;
-      }
-      autoDaResult.xflash = null;
-      return next;
-    });
-
-    if (result.success) {
-      autoDaResult.preloader = result.preloader;
-      autoDaState = "BROM mode confirmed. Crash attempts: " + result.attempts.length + ".";
-      addLog(autoDaState);
-      showToast("BROM mode detected.");
-    } else {
-      autoDaState = "BROM was not confirmed. Attempted modes: " +
-        result.attempts.map(item => item.mode).join(", ") + ".";
-      addLog(autoDaState);
-      showToast("BROM transition was not confirmed.");
-    }
-  } catch (error) {
-    autoDaState = "MTK crasher failed: " + error.message;
-    addLog(autoDaState);
-    showToast(error.message);
-  }
-  if (!managerView.hidden) renderManager("tools");
 }
 
 async function reselectMtkDevice() {
@@ -563,6 +478,12 @@ async function runXflashDa() {
   try {
     if (!autoDaResult?.preloader || !autoDaResult?.selection) {
       throw new Error("Preloader initialization and a compatible DA selection are required.");
+    }
+    if (!isUnprotectedTarget(autoDaResult.chip)) {
+      throw new Error("DA transfer blocked: security state is protected or unknown. Use OEM-authorized AUTH/CERT data.");
+    }
+    if (!activeDevice?.opened) {
+      throw new Error("The MediaTek USB device is not open. Reconnect it before starting DA.");
     }
     let xflash = autoDaResult.xflash;
     if (xflash?.stage2Ready) {
@@ -612,8 +533,12 @@ async function runXflashDa() {
       })
     });
     autoDaResult.xflash = xflash;
-    autoDaState = "DA Stage 2 ready. Storage: " + result.storage.flashType.toUpperCase() +
+    if (!xflash.stage2Ready || xflash.transport !== autoDaResult.preloader.transport || !activeDevice?.opened) {
+      throw new Error("DA Stage 2 could not be verified on the active USB session.");
+    }
+    autoDaState = "DA Stage 2 ready on the active USB session. Storage: " + result.storage.flashType.toUpperCase() +
       ", capacity " + (result.storage.flashSize / 1073741824).toFixed(2) + " GiB.";
+
     addLog(autoDaState);
     showToast("XFlash DA Stage 2 is ready.");
   } catch (error) {
@@ -810,8 +735,7 @@ connectButton.addEventListener("click", async () => {
 managerPanel.addEventListener("click", event => {
   const button = event.target?.closest?.("button");
   if (!button) return;
-  if (button.id === "crash-to-brom-button") runMtkCrasher();
-  else if (button.id === "reselect-mtk-device-button") reselectMtkDevice();
+  if (button.id === "reselect-mtk-device-button") reselectMtkDevice();
   else if (button.id === "xflash-load-da-button") runXflashDa();
   else if (button.id === "xflash-read-button") runXflashRead();
   else if (button.id === "xflash-write-button") runXflashWrite();

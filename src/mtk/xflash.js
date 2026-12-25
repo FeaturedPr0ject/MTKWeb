@@ -756,8 +756,9 @@ export class MtkXFlash {
     while (offset < source.byteLength) {
       const end = Math.min(offset + packetLength, source.byteLength);
       const chunk = source.subarray(offset, end);
-      const params = [u32le(0), u32le(sum16(chunk)), chunk];
-      await this.sendParameters(params);
+      await this.sendParameters(u32le(0));
+      await this.sendParameters(u32le(sum16(chunk)));
+      await this.sendParameters(chunk);
       offset = end;
       this.progress("Written " + offset + " / " + source.byteLength + " bytes…");
     }

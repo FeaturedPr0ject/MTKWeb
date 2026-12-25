@@ -66,7 +66,7 @@ export class MtkPreloader {
     this.options = options;
     this.initialized = false;
     this.info = null;
-    this.readOnly = options.readOnly === true;
+    this.readOnly = options.readOnly !== false;
   }
 
   assertWriteAllowed(operation) {
@@ -204,6 +204,7 @@ export class MtkPreloader {
   }
 
   async disableWatchdogTimer(chip) {
+    this.assertWriteAllowed("Watchdog register writes");
     if (!chip?.supported || chip.has64bit) return false;
     const hwCode = chip.hwCode;
     const watchdog = chip.watchdog;
@@ -277,6 +278,7 @@ export class MtkPreloader {
   }
 
   async initIotMode(chip, versions) {
+    this.assertWriteAllowed("IoT register initialization");
     if (chip.hwCode !== 0x6261) return;
     const RTC = 0xa0710000;
     const PMU = 0xa0700000;
@@ -312,7 +314,7 @@ export class MtkPreloader {
   }
 
   async initialize(options = {}) {
-    const skipWatchdog = options.skipWatchdog ?? this.options.skipWatchdog ?? false;
+    const skipWatchdog = this.readOnly || (options.skipWatchdog ?? this.options.skipWatchdog ?? false);
     const readSocId = options.readSocId ?? this.options.readSocId ?? false;
     const readMeid = options.readMeid ?? this.options.readMeid ?? false;
     const initializeIot = options.initializeIot ?? this.options.initializeIot ?? false;

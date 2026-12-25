@@ -513,7 +513,11 @@ async function initializeReadOnly(device) {
   let preloader = null;
   try {
     protocol = await runBromHandshake(device);
-    addLog("BROM handshake successful on interface " + protocol.interfaceNumber + ".");
+    addLog(
+      "BROM handshake successful on interface " + protocol.interfaceNumber +
+      " · Bulk IN " + formatHex(protocol.endpointIn, 2) +
+      " · Bulk OUT " + formatHex(protocol.endpointOut, 2) + "."
+    );
     preloader = new MtkPreloader(protocol.transport, {
       readOnly: true,
       skipWatchdog: true,

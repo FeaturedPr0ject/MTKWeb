@@ -1,11 +1,12 @@
-# Upstream MediaTek DA loaders
+# MediaTek DA loader references
 
-MTKWeb fetches DA binaries directly from the public MTKClient repository at runtime:
+This directory documents upstream loader references. The current web interface does not automatically download, send or execute a DA.
 
+Use the **DA Analyzer** screen to select a DA file from the local computer. Parsing happens in browser memory and only reads the file's metadata and EntryRegion table. The file is not sent to the connected phone.
+
+The optional catalog module in src/da/da-catalog.js can inspect the metadata of catalogued files, but its default behavior is metadata-only. Full binary download requires an explicit includeBinary: true option and is not used by the current interface.
+
+Upstream reference:
 https://github.com/bkerler/mtkclient/tree/main/mtkclient/Loader
 
-The DA binaries are intentionally not duplicated in this repository. The browser checks upstream availability and downloads only the loader selected by the user into memory.
-
-The current implementation does not yet parse DA headers, automatically select a compatible DA, upload the DA to a phone, or execute it. Those steps require a tested JavaScript port of MTKClient's DA configuration and USB transport logic.
-
-Respect the upstream project's license and the terms applying to bundled binary files.
+Respect the upstream project's license and any separate terms applying to vendor binary files. A DA metadata match is not proof of authorization or runtime compatibility.

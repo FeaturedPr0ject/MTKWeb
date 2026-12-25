@@ -547,10 +547,18 @@ export class MtkPreloader {
     if (this.info.security.configurationKnown !== true) {
       throw new Error("Target security configuration is unknown. DA transfer is blocked until protection status can be verified.");
     }
-    if (this.info.security.sbc || this.info.security.sla ||
+    if (this.info.security.sbc ||
+        this.info.security.sla ||
         (this.info.security.daa && !this.info.security.daaAuthenticated) ||
-        (this.info.security.certificateRequired && !this.info.security.certificateAccepted)) {
-      throw new Error("This device reports SLA/DAA protection. Provide valid authorized authentication material before DA transfer.");
+        (this.info.security.certificateRequired && !this.info.security.certificateAccepted) ||
+        this.info.security.memoryWriteAuth) {
+      const reasons = [];
+      if (this.info.security.sbc) reasons.push("SBC");
+      if (this.info.security.sla) reasons.push("SLA");
+      if (this.info.security.daa && !this.info.security.daaAuthenticated) reasons.push("DAA");
+      if (this.info.security.certificateRequired && !this.info.security.certificateAccepted) reasons.push("certificate");
+      if (this.info.security.memoryWriteAuth) reasons.push("memory-write authorization");
+      throw new Error("DA transfer blocked by target security: " + reasons.join(", ") + ".");
     }
     if (!Number.isInteger(address) || address < 0 || address > 0xffffffff) throw new Error("Invalid DA load address.");
     if (!Number.isInteger(size) || size <= 0) throw new Error("Invalid DA image size.");

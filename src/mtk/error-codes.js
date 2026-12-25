@@ -978,6 +978,9 @@ export function decodeMtkError(value) {
   const code = parseCode(value);
   const hex = "0x" + code.toString(16).toUpperCase().padStart(8, "0");
 
+  if (Object.prototype.hasOwnProperty.call(SPECIAL_PROTOCOL_STATUS, code)) {
+    return { code, hex, known: true, category: "Boot ROM", label: SPECIAL_PROTOCOL_STATUS[code] };
+  }
   if (Object.prototype.hasOwnProperty.call(BROM_DA_ERROR_CODES, code)) {
     return { code, hex, known: true, category: "BROM / DA", label: BROM_DA_ERROR_CODES[code] };
   }
@@ -986,9 +989,6 @@ export function decodeMtkError(value) {
   }
   if (Object.prototype.hasOwnProperty.call(LEGACY_DA_ERROR_CODES, code)) {
     return { code, hex, known: true, category: "Legacy DA", label: LEGACY_DA_ERROR_CODES[code] };
-  }
-  if (Object.prototype.hasOwnProperty.call(SPECIAL_PROTOCOL_STATUS, code)) {
-    return { code, hex, known: true, category: "Boot ROM", label: SPECIAL_PROTOCOL_STATUS[code] };
   }
 
   return { code, hex, known: false, category: "Unknown", label: "No matching status description is available." };

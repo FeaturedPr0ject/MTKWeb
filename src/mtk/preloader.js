@@ -66,6 +66,13 @@ export class MtkPreloader {
     this.options = options;
     this.initialized = false;
     this.info = null;
+    this.readOnly = options.readOnly === true;
+  }
+
+  assertWriteAllowed(operation) {
+    if (this.readOnly) {
+      throw new Error("Read-only MTK session: " + operation + " is disabled.");
+    }
   }
 
   progress(message) {
@@ -163,6 +170,7 @@ export class MtkPreloader {
   }
 
   async writeRegisters(address, values, width = 32) {
+    this.assertWriteAllowed("Register writes");
     const list = Array.isArray(values) ? values : [values];
     if (!list.length || list.length > 0x1000) throw new Error("Register write count is out of range.");
     const command = width === 16 ? CMD.WRITE16 : CMD.WRITE32;
@@ -306,6 +314,8 @@ export class MtkPreloader {
   async initialize(options = {}) {
     const skipWatchdog = options.skipWatchdog ?? this.options.skipWatchdog ?? false;
     const readSocId = options.readSocId ?? this.options.readSocId ?? false;
+    const readMeid = options.readMeid ?? this.options.readMeid ?? false;
+    const initializeIot = options.initializeIot ?? this.options.initializeIot ?? false;
     this.progress("Reading MediaTek hardware code…");
     let hwCodeWord = null;
     let hardwareReadError = null;
@@ -377,16 +387,16 @@ export class MtkPreloader {
 
     let meid = null;
     let socid = null;
-    if (!chip.isIot) {
+    if (!chip.isIot && readMeid) {
       this.progress("Reading MEID…");
       meid = await this.getMeid();
-      if (meid && (readSocId || chip.socid_addr || chip.has64bit)) {
+      if (meid && readSocId) {
         this.progress("Reading SoC ID…");
         socid = await this.getSocId();
       }
     }
 
-    if (chip.isIot) await this.initIotMode(chip, versions);
+    if (chip.isIot && initializeIot) await this.initIotMode(chip, versions);
 
     this.info = {
       chip: {
@@ -435,6 +445,7 @@ export class MtkPreloader {
   }
 
   async resetToBrom(enabled = true, timeoutMs = 0) {
+    this.assertWriteAllowed("BROM reset register writes");
     const chip = this.info?.chip;
     if (!chip?.misc_lock) throw new Error("This chipset has no known USBDL/MISC lock register definition.");
     const maxTimeout = 0x3fff;
@@ -465,6 +476,7 @@ export class MtkPreloader {
   }
 
   async uploadData(data, expectedChecksum) {
+    this.assertWriteAllowed("Binary uploads");
     const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
     let offset = 0;
     const chunkSize = Math.max(1, this.transport.maxPacketSize);
@@ -503,6 +515,7 @@ export class MtkPreloader {
   }
 
   async sendAuth(authData) {
+    this.assertWriteAllowed("AUTH upload");
     const prepared = this.prepareUploadBuffer(authData);
     await this.transport.echo(new Uint8Array([0xe2]));
     await this.transport.write(u32be(prepared.data.byteLength));
@@ -517,6 +530,7 @@ export class MtkPreloader {
   }
 
   async sendRootCert(certData) {
+    this.assertWriteAllowed("CERT upload");
     const prepared = this.prepareUploadBuffer(certData);
     await this.transport.echo(new Uint8Array([0xe0]));
     await this.transport.echo(u32be(prepared.data.byteLength));
@@ -526,6 +540,7 @@ export class MtkPreloader {
   }
 
   async sendDa(address, size, signatureLength, data) {
+    this.assertWriteAllowed("DA transfer");
     if (!this.initialized) throw new Error("Preloader must be initialized before sending a DA.");
     if (this.info.security.configurationKnown !== true) {
       throw new Error("Target security configuration is unknown. DA transfer is blocked until protection status can be verified.");
@@ -551,6 +566,7 @@ export class MtkPreloader {
   }
 
   async jumpDa(address) {
+    this.assertWriteAllowed("DA execution");
     if (!this.initialized) throw new Error("Preloader must be initialized before jumping to a DA.");
     await this.transport.echo(new Uint8Array([CMD.JUMP_DA]));
     await this.transport.write(u32be(address));
@@ -565,27 +581,6 @@ export class MtkPreloader {
     return true;
   }
 
-  async crash(mode = 0) {
-    if (!this.initialized) throw new Error("Preloader must be initialized before crash attempts.");
-    if (mode === 0) {
-      return this.sendDa(0, 0x100, 0x100, new Uint8Array(0x100));
-    }
-    if (mode === 1) {
-      return this.read32(0, 0x100);
-    }
-    if (mode === 2) {
-      const payload = concatBytes(
-        new Uint8Array([0x00, 0x01, 0x9f, 0xe5, 0x10, 0xff, 0x2f, 0xe1]),
-        new Uint8Array(0x110)
-      );
-      await this.sendDa(0, payload.length, 0, payload);
-      return this.jumpDa(0);
-    }
-    if (mode === 3) {
-      return this.resetToBrom(true);
-    }
-    throw new Error("Unsupported MTK crash mode: " + mode);
-  }
 }
 
 export { CMD as MTK_PRELOADER_COMMANDS };

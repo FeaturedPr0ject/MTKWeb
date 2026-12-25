@@ -235,17 +235,21 @@ function regionsMarkup(entry) {
   return `
     <div class="table-wrap">
       <table class="data-table">
-        <thead><tr><th>#</th><th>File offset</th><th>Length</th><th>Load address</th><th>Start offset</th><th>Signature</th></tr></thead>
+        <thead><tr><th>#</th><th>Role</th><th>File offset</th><th>Length</th><th>Load address</th><th>Start offset</th><th>Signature</th></tr></thead>
         <tbody>
-          ${entry.regions.map((region, index) => `
-            <tr>
-              <td>${index}</td>
-              <td>${formatHex(region.bufferOffset)}</td>
-              <td>${formatHex(region.length)}</td>
-              <td>${formatHex(region.startAddress)}</td>
-              <td>${formatHex(region.startOffset)}</td>
-              <td>${formatHex(region.signatureLength)}</td>
-            </tr>`).join("")}
+          ${entry.regions.map((region, index) => {
+            const role = index === 1 ? "DA1 · Stage 1" : index === 2 ? "DA2 · Stage 2" : "Region";
+            return `
+              <tr>
+                <td>${index}</td>
+                <td>${role}</td>
+                <td>${formatHex(region.bufferOffset)}</td>
+                <td>${formatHex(region.length)}</td>
+                <td>${formatHex(region.startAddress)}</td>
+                <td>${formatHex(region.startOffset)}</td>
+                <td>${formatHex(region.signatureLength)}</td>
+              </tr>`;
+          }).join("")}
         </tbody>
       </table>
     </div>`;
@@ -454,6 +458,14 @@ async function initializeReadOnly(device) {
 async function analyzeSelectedDa() {
   if (!selectedDaFile) {
     showToast("Choose a DA file first.");
+    return;
+  }
+  if (!Number.isSafeInteger(selectedDaFile.size) ||
+      selectedDaFile.size < 0x70 ||
+      selectedDaFile.size > 128 * 1024 * 1024) {
+    daAnalysisError = "DA file size must be between 112 bytes and 128 MiB.";
+    renderManager("da");
+    showToast(daAnalysisError);
     return;
   }
   const button = document.querySelector("#analyze-da-button");

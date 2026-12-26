@@ -97,7 +97,7 @@ export class MtkPreloader {
   assertAuthorizationUploadAllowed(kind) {
     this.assertWriteAllowed(kind + " authorization upload");
     const security = this.info?.security;
-    if (!this.initialized || security?.configurationKnown !== true) {
+    if ((!this.initialized && !this.initializing) || security?.configurationKnown !== true) {
       throw new Error(kind + " authorization upload blocked: target security configuration is unknown.");
     }
     const required = kind === "DAA" ? security.daa : security.certificateRequired;

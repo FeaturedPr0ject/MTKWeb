@@ -174,8 +174,19 @@ test("rejects modules that do not match the complete trusted manifest pin", asyn
 });
 
 test("rejects manifest permission escalation beyond the trusted pin", async () => {
+  const integrity = await calculateModuleIntegrity(source, webcrypto.subtle);
   const { loader } = await createFixture({
-    manifest: { permissions: ["logger", "storage.read"] }
+    manifest: { permissions: ["logger", "storage.read"] },
+    trustedModules: [{
+      id: "verified-module",
+      version: "1.0.0",
+      runtime: "javascript",
+      entry: "index.js",
+      apiVersion: 1,
+      permissions: ["logger"],
+      pythonPackages: [],
+      integrity
+    }]
   });
   await assert.rejects(() => loader.load("verified-module"), {
     code: "MODULE_NOT_TRUSTED"

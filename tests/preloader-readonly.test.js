@@ -68,7 +68,18 @@ test("Preloader upload chunks use the Bulk OUT packet size", async () => {
     }
   };
   const preloader = new MtkPreloader(transport, { readOnly: false });
-  preloader.info = { chip: { hwCode: 0x2531 } };
+  preloader.initialized = true;
+  preloader.info = {
+    chip: { hwCode: 0x2531 },
+    security: {
+      configurationKnown: true,
+      sbc: false,
+      sla: false,
+      daa: false,
+      certificateRequired: false,
+      memoryWriteAuth: false
+    }
+  };
 
   const result = await preloader.uploadData(new Uint8Array(10), 0);
 

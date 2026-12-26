@@ -454,8 +454,10 @@ export class MtkXFlash {
     this.progress("Booting XFlash DA Stage 2…");
     await this.bootTo(this.stage2Address, this.stage2Data);
     this.progress("DA Stage 2 booted. Querying storage devices…");
-    this.storage = await this.getStorageInfo();
-    this.packetLength = await this.getPacketLength();
+    const storage = await this.getStorageInfo();
+    const packetLength = await this.getPacketLength();
+    this.storage = storage;
+    this.packetLength = packetLength;
     this.stage2Ready = true;
     if (["emmc", "ufs"].includes(this.storage.flashType)) {
       try {

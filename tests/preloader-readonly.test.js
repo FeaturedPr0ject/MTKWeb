@@ -53,3 +53,25 @@ test("a caller must explicitly opt out of read-only mode", () => {
   const preloader = new MtkPreloader(createTransport(), { readOnly: false });
   assert.equal(preloader.readOnly, false);
 });
+
+
+test("Preloader upload chunks use the Bulk OUT packet size", async () => {
+  const writes = [];
+  const transport = {
+    maxPacketSize: 64,
+    maxOutPacketSize: 4,
+    async write(data) {
+      writes.push(new Uint8Array(data).byteLength);
+    },
+    async readExact(length) {
+      return new Uint8Array(length);
+    }
+  };
+  const preloader = new MtkPreloader(transport, { readOnly: false });
+  preloader.info = { chip: { hwCode: 0x2531 } };
+
+  const result = await preloader.uploadData(new Uint8Array(10), 0);
+
+  assert.deepEqual(writes, [4, 4, 2]);
+  assert.equal(result.bytesSent, 10);
+});

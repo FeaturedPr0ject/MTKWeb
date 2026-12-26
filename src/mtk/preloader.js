@@ -514,12 +514,12 @@ export class MtkPreloader {
     return { data: combined, checksum: checksum16Xor(combined) };
   }
 
-  async uploadData(data, expectedChecksum, authorizationExchange = false) {
-    if (authorizationExchange) {
-      this.assertWriteAllowed("Authorization material upload");
-    } else {
-      this.assertTargetWriteAllowed("Binary uploads");
-    }
+  async uploadData(data, expectedChecksum) {
+    this.assertTargetWriteAllowed("Binary uploads");
+    return this.#transferData(data, expectedChecksum);
+  }
+
+  async #transferData(data, expectedChecksum) {
     const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
     let offset = 0;
     const chunkSize = Math.max(1, this.transport.maxOutPacketSize ?? this.transport.maxPacketSize);
@@ -569,7 +569,7 @@ export class MtkPreloader {
     }
     const status = await this.transport.readU16();
     if (status > 0xff) throw new Error("SEND_AUTH rejected with status 0x" + status.toString(16));
-    return this.uploadData(prepared.data, prepared.checksum, true);
+    return this.#transferData(prepared.data, prepared.checksum);
   }
 
   async sendRootCert(certData) {

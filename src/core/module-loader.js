@@ -14,7 +14,7 @@ function loaderError(message, code) {
 
 function toSourceBytes(source) {
   if (typeof source !== "string" || source.length === 0) {
-    throw loaderError("Module source must be a non-empty JavaScript string.", "MODULE_SOURCE_INVALID");
+    throw loaderError("Module source must be a non-empty string.", "MODULE_SOURCE_INVALID");
   }
   return new TextEncoder().encode(source);
 }

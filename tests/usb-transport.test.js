@@ -181,3 +181,45 @@ test("runExclusive keeps a complete protocol transaction ahead of the next trans
   await Promise.all([first, second]);
   assert.deepEqual(order, ["first-start", "first-end", "second"]);
 });
+
+test("a late Bulk IN rejection after timeout is handled without unhandledRejection", async () => {
+  const device = makeDevice();
+  let rejectRead;
+  device.transferIn = () => new Promise((_, reject) => {
+    rejectRead = reject;
+  });
+  const transport = new MtkUsbTransport(device, makePair(), { transferTimeoutMs: 15 });
+  const unhandled = [];
+  const onUnhandled = reason => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+
+  try {
+    await assert.rejects(() => transport.readExact(1), /timed out/i);
+    rejectRead(new Error("late transfer rejection"));
+    await new Promise(resolve => setTimeout(resolve, 25));
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+});
+
+test("close waits for releaseInterface to finish before resolving", async () => {
+  const device = makeDevice();
+  let finishRelease;
+  device.releaseInterface = () => new Promise(resolve => {
+    finishRelease = resolve;
+  });
+  const transport = new MtkUsbTransport(device, makePair());
+  let closeResolved = false;
+  const closing = transport.close().then(() => {
+    closeResolved = true;
+  });
+
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(closeResolved, false);
+  finishRelease();
+  await closing;
+
+  assert.equal(closeResolved, true);
+  assert.equal(transport.claimed, false);
+});

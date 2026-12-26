@@ -180,3 +180,48 @@ test("generic binary uploads require a verified unprotected target", async () =>
   );
   assert.equal(transport.calls.length, 0);
 });
+
+
+test("SEND_AUTH rejects every non-zero status and does not mark DAA authenticated", async () => {
+  const transport = createTransport();
+  transport.readU32 = async () => 2;
+  transport.readU16 = async () => 1;
+  const preloader = new MtkPreloader(transport, { readOnly: false });
+  preloader.initialized = true;
+  preloader.info = { security: { configurationKnown: true, daa: true, daaAuthenticated: false } };
+
+  await assert.rejects(() => preloader.sendAuth(new Uint8Array([1, 2])), /SEND_AUTH rejected with status 0x1/);
+  assert.equal(preloader.info.security.daaAuthenticated, false);
+});
+
+test("SEND_CERT rejects every non-zero status and does not mark certificate accepted", async () => {
+  const transport = createTransport();
+  transport.readU16 = async () => 2;
+  const preloader = new MtkPreloader(transport, { readOnly: false });
+  preloader.initialized = true;
+  preloader.info = { security: { configurationKnown: true, certificateRequired: true, certificateAccepted: false } };
+
+  await assert.rejects(() => preloader.sendRootCert(new Uint8Array([1, 2])), /SEND_CERT rejected with status 0x2/);
+  assert.equal(preloader.info.security.certificateAccepted, false);
+});
+
+test("failed optional authorization keeps Preloader uninitialized", async () => {
+  const transport = createTransport();
+  transport.readU32 = async () => 0x99990000;
+  const preloader = new MtkPreloader(transport, { readOnly: true });
+  preloader.getTargetConfig = async () => ({
+    available: true, sbc: false, sla: false, daa: true, cert: false, memread: false, memwrite: false
+  });
+  preloader.getBootloaderVersion = async () => ({ value: 0xfe, isBrom: true });
+  preloader.getBromVersion = async () => 5;
+  preloader.getPreloaderCapabilities = async () => ({ xflashSupport: false });
+  preloader.getHardwareVersions = async () => ({ hwSubCode: 0, hwVersion: 0, swVersion: 0, reserved: 0 });
+  preloader.sendAuth = async () => { throw new Error("mock authorization rejection"); };
+
+  await assert.rejects(
+    () => preloader.initialize({ authData: new Uint8Array([1]) }),
+    /mock authorization rejection/
+  );
+  assert.equal(preloader.initialized, false);
+  assert.equal(preloader.initializing, false);
+});

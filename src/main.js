@@ -1,6 +1,10 @@
 import { MtkPreloader } from "./mtk/preloader.js";
 import { parseDaFile, formatHex } from "./da/da-parser.js";
 import { decodeMtkError } from "./mtk/error-codes.js";
+import { ModuleManager } from "./core/module-manager.js";
+import { ModuleApiBridge } from "./core/module-bridge.js";
+import { PythonModuleRuntime } from "./core/python-module-runtime.js";
+import { normalizePythonPackage } from "./core/python-package.js";
 import {
   closeDevice,
   isWebUsbSupported,
@@ -38,12 +42,22 @@ let daAnalysisError = null;
 let decodedError = null;
 let decodedErrorInput = "";
 let payloadLookup = null;
+let pythonRuntime = null;
+let pythonModuleManager = null;
+let pythonProjectFiles = Object.create(null);
+let pythonEntryPath = "main.py";
+let pythonEditorValue = "import sys\n\nprint(\"MTKWeb Python runtime ready\")\nprint(sys.version)";
+let pythonOutputLines = [];
+let pythonStatus = "Idle";
+let pythonStatusKind = "";
+let pythonProjectError = null;
 
 const NAV_VIEWS = Object.freeze({
   overview: "Overview",
   security: "Security",
   da: "DA Analyzer",
   errors: "Error Decoder",
+  python: "Python",
   lock: "Lock / Unlock",
   logs: "Logs"
 });
@@ -418,6 +432,268 @@ function daAnalyzerMarkup() {
     ${daResultsMarkup()}`;
 }
 
+function pythonConsoleMarkup() {
+  const selectedFiles = Object.keys(pythonProjectFiles);
+  const projectLabel = selectedFiles.length
+    ? selectedFiles.length + " project files loaded"
+    : "No project files loaded · editor source will run as a single file";
+  const statusClass = pythonStatusKind ? " " + pythonStatusKind : "";
+  const output = pythonOutputLines.join("\n") || "Python output will appear here.";
+  return `
+    <article class="info-card">
+      <div class="card-heading">
+        <div><h2>Python 3 · Pyodide</h2><p>Run local Python files and multi-file projects in a browser Worker.</p></div>
+        <span id="python-status" class="python-status${statusClass}">${escapeHTML(pythonStatus)}</span>
+      </div>
+      <div class="file-row">
+        <label class="file-label" for="python-project-input">Choose project folder</label>
+        <input id="python-project-input" type="file" webkitdirectory multiple accept=".py,.txt,.json,.toml,.cfg,.ini,.yaml,.yml,.csv">
+      </div>
+      <div class="selected-file" id="python-project-summary">${escapeHTML(projectLabel)}</div>
+      ${pythonProjectError ? '<div class="notice notice-error">' + escapeHTML(pythonProjectError) + "</div>" : ""}
+      <div class="python-toolbar">
+        <input id="python-entry-path" class="text-input" value="${escapeHTML(pythonEntryPath)}" aria-label="Python entry file" spellcheck="false">
+        <span class="python-status">Entry file</span>
+      </div>
+      <textarea id="python-editor" class="python-editor" spellcheck="false" autocapitalize="off" autocomplete="off">${escapeHTML(pythonEditorValue)}</textarea>
+      <div class="action-row">
+        <button id="python-run-button" class="button button-primary" type="button">Run Python</button>
+        <button id="python-stop-button" class="button button-secondary" type="button" ${pythonRuntime ? "" : "disabled"}>Stop</button>
+        <button id="python-clear-button" class="button button-secondary" type="button">Clear console</button>
+      </div>
+      <p class="python-hint">Project files are loaded as UTF-8 text. Maximum: 256 files, 1 MiB per file, 2 MiB total. Pyodide downloads on first run and needs an Internet connection.</p>
+    </article>
+    <article class="info-card section-gap">
+      <h2>Python console</h2>
+      <pre id="python-output" class="log-output python-output">${escapeHTML(output)}</pre>
+    </article>
+    <p class="notice notice-warning">Device access is limited to read-only identification and security metadata. The current app has no authenticated DA provider, so DA connection and storage reads are unavailable here. No DA upload, payload execution, storage write or erase API is exposed.</p>`;
+}
+
+async function loadPythonProject(fileList) {
+  const selected = Array.from(fileList || []);
+  pythonProjectError = null;
+  if (!selected.length) {
+    pythonProjectFiles = Object.create(null);
+    pythonEntryPath = "main.py";
+    pythonEditorValue = "print(\"MTKWeb Python runtime ready\")";
+    renderManager("python");
+    return;
+  }
+  if (selected.length > 256) {
+    pythonProjectError = "The project contains more than 256 files.";
+    renderManager("python");
+    return;
+  }
+
+  const rawPaths = selected.map(file => file.webkitRelativePath || file.name);
+  const roots = new Set(rawPaths.filter(path => path.includes("/")).map(path => path.split("/")[0]));
+  const stripRoot = roots.size === 1 && rawPaths.every(path => path.includes("/"));
+  const files = Object.create(null);
+  let totalBytes = 0;
+  const allowed = /\.(py|txt|json|toml|cfg|ini|ya?ml|csv)$/i;
+
+  try {
+    for (let index = 0; index < selected.length; index++) {
+      const file = selected[index];
+      let path = rawPaths[index];
+      if (stripRoot) path = path.slice(path.indexOf("/") + 1);
+      if (path.split("/").some(segment => segment.startsWith(".") || segment === "__pycache__")) continue;
+      if (!allowed.test(path)) continue;
+      if (file.size > 1024 * 1024) throw new Error("A project file exceeds 1 MiB: " + file.name);
+      totalBytes += file.size;
+      if (totalBytes > 2 * 1024 * 1024) throw new Error("The project exceeds the 2 MiB total size limit.");
+      files[path] = await file.text();
+    }
+    const pythonFiles = Object.keys(files).filter(path => path.toLowerCase().endsWith(".py")).sort();
+    if (!pythonFiles.length) throw new Error("The selected folder contains no Python files.");
+    pythonProjectFiles = files;
+    pythonEntryPath = Object.hasOwn(files, "main.py") ? "main.py" : pythonFiles[0];
+    pythonEditorValue = files[pythonEntryPath];
+    normalizePythonPackage({
+      entry: pythonEntryPath,
+      source: pythonEditorValue,
+      files: pythonProjectFiles
+    });
+    addLog("Python project loaded: " + Object.keys(files).length + " text files · entry " + pythonEntryPath + ".");
+  } catch (error) {
+    pythonProjectFiles = Object.create(null);
+    pythonProjectError = error.message;
+  }
+  renderManager("python");
+}
+
+function appendPythonOutput(stream, text) {
+  const prefix = stream === "stderr" ? "[stderr] " : "";
+  const lines = String(text).replace(/\r\n?/g, "\n").split("\n");
+  for (const line of lines) {
+    if (line) pythonOutputLines.push(prefix + line);
+  }
+  if (pythonOutputLines.length > 500) pythonOutputLines = pythonOutputLines.slice(-500);
+  const output = document.querySelector("#python-output");
+  if (output) {
+    output.textContent = pythonOutputLines.join("\\n") || "Python output will appear here.";
+    output.scrollTop = output.scrollHeight;
+  }
+}
+
+function setPythonStatus(label, kind = "") {
+  pythonStatus = label;
+  pythonStatusKind = kind;
+  const status = document.querySelector("#python-status");
+  if (status) {
+    status.textContent = label;
+    status.className = "python-status" + (kind ? " " + kind : "");
+  }
+  const stopButton = document.querySelector("#python-stop-button");
+  if (stopButton) stopButton.disabled = !pythonRuntime;
+}
+
+async function stopPythonRuntime(silent = false) {
+  const runtime = pythonRuntime;
+  pythonRuntime = null;
+  if (runtime) {
+    try {
+      await runtime.stop();
+    } catch (error) {
+      if (!silent) addLog("Python Worker cleanup warning: " + error.message);
+    }
+  }
+  pythonModuleManager = null;
+  const runButton = document.querySelector("#python-run-button");
+  if (runButton) runButton.disabled = false;
+  if (!silent) setPythonStatus("Stopped");
+}
+
+async function runPythonScript() {
+  if (previewMode) return;
+  const editor = document.querySelector("#python-editor");
+  const entryInput = document.querySelector("#python-entry-path");
+  const runButton = document.querySelector("#python-run-button");
+  if (!editor || !entryInput) return;
+
+  pythonEditorValue = editor.value;
+  pythonEntryPath = entryInput.value.trim();
+  if (!pythonEntryPath) {
+    showToast("Enter a Python entry file path.");
+    return;
+  }
+
+  try {
+    await stopPythonRuntime(true);
+    const packageFiles = { ...pythonProjectFiles, [pythonEntryPath]: pythonEditorValue };
+    const normalized = normalizePythonPackage({
+      entry: pythonEntryPath,
+      source: pythonEditorValue,
+      files: packageFiles
+    });
+    const manager = new ModuleManager();
+    const moduleId = "python-console";
+    manager.register({
+      id: moduleId,
+      name: "MTKWeb Python Console",
+      version: "1.0.0",
+      runtime: "python",
+      entry: normalized.entry,
+      permissions: ["device.info", "device.security.read", "logger", "progress"],
+      pythonPackages: ["pycryptodome"]
+    });
+    manager.markLoaded(moduleId);
+    manager.enable(moduleId);
+
+    const providers = {
+      device: {
+        getInfo: async () => activeInfo ? {
+          vendorId: activeInfo.vendorId,
+          productId: activeInfo.productId,
+          manufacturerName: activeInfo.manufacturerName || "",
+          productName: activeInfo.productName || "",
+          mode: activeInfo.mode || ""
+        } : { connected: false },
+        getChip: async () => {
+          const chip = activeSession?.initialized?.chip;
+          return chip ? {
+            name: chip.name || "Unknown",
+            hwCode: Number(chip.hwCode || 0),
+            loader: chip.loader || ""
+          } : { available: false };
+        },
+        getSecurity: async () => {
+          const config = activeSession?.initialized?.targetConfig;
+          return config ? {
+            available: Boolean(config.available),
+            raw: Number(config.raw || 0),
+            sbc: Boolean(config.sbc),
+            sla: Boolean(config.sla),
+            daa: Boolean(config.daa),
+            cert: Boolean(config.cert),
+            memread: Boolean(config.memread),
+            memwrite: Boolean(config.memwrite)
+          } : { available: false };
+        }
+      },
+      logger: {
+        info: async (message, context) => {
+          addLog("[Python] " + message + (context === undefined ? "" : " " + JSON.stringify(context)));
+          return true;
+        },
+        warn: async (message, context) => {
+          addLog("[Python warning] " + message + (context === undefined ? "" : " " + JSON.stringify(context)));
+          return true;
+        },
+        error: async (message, context) => {
+          addLog("[Python error] " + message + (context === undefined ? "" : " " + JSON.stringify(context)));
+          return true;
+        }
+      },
+      progress: {
+        update: async ({ percent, message }) => {
+          const suffix = message ? " · " + message : "";
+          setPythonStatus(Math.round(percent) + "%" + suffix, "running");
+          return true;
+        }
+      }
+    };
+    const bridge = new ModuleApiBridge({
+      moduleManager: manager,
+      moduleId,
+      providers
+    });
+    pythonModuleManager = manager;
+    pythonRuntime = new PythonModuleRuntime({
+      moduleManager: manager,
+      moduleId,
+      bridge,
+      pythonPackages: ["pycryptodome"],
+      onConsole: event => appendPythonOutput(event.stream, event.text),
+      onComplete: () => {
+        setPythonStatus("Completed", "completed");
+        if (runButton) runButton.disabled = false;
+        addLog("Python script completed.");
+      },
+      onError: error => {
+        setPythonStatus("Failed · " + error.message, "failed");
+        if (runButton) runButton.disabled = false;
+        appendPythonOutput("stderr", error.message);
+        addLog("Python runtime error: " + error.message);
+      }
+    });
+    pythonOutputLines = [];
+    appendPythonOutput("stdout", "Starting Pyodide 0.27.7…");
+    setPythonStatus("Starting", "running");
+    if (runButton) runButton.disabled = true;
+    await pythonRuntime.start(normalized);
+    setPythonStatus("Running", "running");
+    addLog("Python Worker started: " + normalized.entry + ".");
+  } catch (error) {
+    if (runButton) runButton.disabled = false;
+    setPythonStatus("Failed · " + error.message, "failed");
+    appendPythonOutput("stderr", error.message);
+    addLog("Python startup failed: " + error.message);
+    showToast("Python startup failed: " + error.message);
+  }
+}
+
 function errorDecoderMarkup() {
   return `
     <article class="info-card">
@@ -494,7 +770,8 @@ function renderManager(view = "overview") {
     da: daAnalyzerMarkup,
     errors: errorDecoderMarkup,
     lock: lockUnlockMarkup,
-    logs: logsMarkup
+    logs: logsMarkup,
+    python: pythonConsoleMarkup
   };
   managerPanel.innerHTML = views[currentView]();
   syncPreviewControls();
@@ -703,6 +980,7 @@ function describeSessionError(error) {
 }
 
 async function teardownSession(reason, device = activeDevice) {
+  await stopPythonRuntime(true);
   const session = activeDevice === device ? activeSession : null;
   if (session?.protocol?.transport) {
     try {
@@ -766,8 +1044,9 @@ if (isWebUsbSupported()) {
 }
 
 previewButton.addEventListener("click", showManagerPreview);
-exitPreviewButton.addEventListener("click", () => {
+exitPreviewButton.addEventListener("click", async () => {
   if (!previewMode) return;
+  await stopPythonRuntime(true);
   addLog("Manager preview closed. No USB session was changed.");
   resetView();
   showToast("Preview closed.");
@@ -817,7 +1096,13 @@ managerPanel.addEventListener("click", event => {
   const button = event.target?.closest?.("button");
   if (!button || previewMode) return;
 
-  if (button.id === "analyze-da-button") analyzeSelectedDa();
+  if (button.id === "python-run-button") runPythonScript();
+  else if (button.id === "python-stop-button") stopPythonRuntime();
+  else if (button.id === "python-clear-button") {
+    pythonOutputLines = [];
+    appendPythonOutput("stdout", "Console cleared.");
+  }
+  else if (button.id === "analyze-da-button") analyzeSelectedDa();
   else if (button.id === "clear-da-button") {
     selectedDaFile = null;
     daAnalysis = null;
@@ -831,11 +1116,23 @@ managerPanel.addEventListener("click", event => {
 });
 
 managerPanel.addEventListener("change", event => {
-  if (previewMode || event.target?.id !== "da-file-input") return;
-  selectedDaFile = event.target.files?.[0] || null;
-  daAnalysis = null;
-  daAnalysisError = null;
-  renderManager("da");
+  if (previewMode) return;
+  if (event.target?.id === "da-file-input") {
+    selectedDaFile = event.target.files?.[0] || null;
+    daAnalysis = null;
+    daAnalysisError = null;
+    renderManager("da");
+  } else if (event.target?.id === "python-project-input") {
+    loadPythonProject(event.target.files);
+  } else if (event.target?.id === "python-entry-path") {
+    pythonEntryPath = event.target.value.trim();
+  }
+});
+
+managerPanel.addEventListener("input", event => {
+  if (previewMode) return;
+  if (event.target?.id === "python-editor") pythonEditorValue = event.target.value;
+  if (event.target?.id === "python-entry-path") pythonEntryPath = event.target.value;
 });
 
 managerPanel.addEventListener("keydown", event => {

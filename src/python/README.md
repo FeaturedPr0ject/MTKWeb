@@ -104,3 +104,13 @@ The DA provider must use the device's supported, official authentication and sig
 Each storage request is restricted to the `user` region and at most 2048 sectors (1 MiB) of 512 bytes each. The storage provider must return `{data: "<base64>"}` with exactly the requested byte count. The Python facade divides larger reads into bounded requests and caps one `da_rs` call at 0x4000 sectors. No write, erase, arbitrary DA command, or authentication-bypass API is exposed.
 
 The repository's current automated tests exercise the package loader and mocked bridge providers. A real browser/Pyodide test and a host DA provider integration are still required before claiming that the supplied hardware script works end to end.
+
+## Running scripts in the MTKWeb UI
+
+Open the **Python** tab after opening the Manager, choose a project folder, confirm the entry path (normally `main.py`), and press **Run Python**. The editor contents replace the selected entry file before execution. The console forwards Python stdout and stderr, and **Stop** terminates the Worker.
+
+The UI runner uses Pyodide 0.27.7 with the allowlisted `pycryptodome` package. Project files are UTF-8 text only and are limited to 256 files, 1 MiB per file, and 2 MiB total. A project folder is mounted into the Pyodide in-memory filesystem; imports between local `.py` files work through `sys.path`.
+
+The local runner grants only `device.info`, `device.security.read`, `logger`, and `progress`. Device metadata is exposed through read-only providers. It deliberately does not grant `device.da.session` or `storage.read`; the current main app has no authenticated DA provider wired into the Python tab. Therefore the sample's DA connection and storage read calls are blocked until an official, authenticated host provider is implemented. Do not interpret a successful Python import as proof that the device DA session works.
+
+The Worker is an execution boundary for responsiveness, not a hardened security sandbox. Only run Python projects you trust. Arbitrary Python running in Pyodide may use capabilities available in its browser Worker environment; the module permission bridge protects MTKWeb's exposed host APIs, not every possible browser API.

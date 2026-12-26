@@ -48,6 +48,8 @@ export class PythonModuleRuntime {
   #requestTimeoutMs;
   #pythonPackages;
   #onConsole;
+  #onComplete;
+  #onError;
   #worker = null;
   #listeners = null;
   #state = "stopped";
@@ -66,7 +68,9 @@ export class PythonModuleRuntime {
     startTimeoutMs = DEFAULT_START_TIMEOUT_MS,
     requestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
     pythonPackages = [],
-    onConsole = () => {}
+    onConsole = () => {},
+    onComplete = () => {},
+    onError = () => {}
   } = {}) {
     if (!moduleManager || typeof moduleManager.assertEnabled !== "function" ||
         typeof moduleManager.get !== "function" || typeof moduleManager.markError !== "function") {
@@ -85,6 +89,8 @@ export class PythonModuleRuntime {
       throw new RangeError("requestTimeoutMs must be between 1 and 120000.");
     }
     if (typeof onConsole !== "function") throw new TypeError("onConsole must be a function.");
+    if (typeof onComplete !== "function") throw new TypeError("onComplete must be a function.");
+    if (typeof onError !== "function") throw new TypeError("onError must be a function.");
     this.#manager = moduleManager;
     this.#moduleId = moduleId;
     this.#bridge = bridge;
@@ -94,6 +100,8 @@ export class PythonModuleRuntime {
     this.#requestTimeoutMs = requestTimeoutMs;
     this.#pythonPackages = validatePythonPackages(pythonPackages);
     this.#onConsole = onConsole;
+    this.#onComplete = onComplete;
+    this.#onError = onError;
   }
 
   get state() { return this.#state; }
@@ -178,6 +186,10 @@ export class PythonModuleRuntime {
       this.#readyResolve?.(true);
       return;
     }
+    if (message?.type === "completed") {
+      try { this.#onComplete(); } catch {}
+      return;
+    }
     if (message?.type === "console") {
       if ((message.stream === "stdout" || message.stream === "stderr") &&
           typeof message.text === "string") {
@@ -195,8 +207,12 @@ export class PythonModuleRuntime {
         typeof message.message === "string" ? message.message.slice(0, 2000) : "Python module failed.",
         typeof message.code === "string" ? message.code : "PYTHON_RUNTIME_ERROR"
       );
-      if (this.#state === "starting") this.#readyReject?.(error);
-      else this.#fail(error, generation);
+      if (this.#state === "starting") {
+        try { this.#onError(error); } catch {}
+        this.#readyReject?.(error);
+      } else {
+        this.#fail(error, generation);
+      }
       return;
     }
     if (message?.type !== "request" || this.#state !== "running") return;
@@ -237,6 +253,7 @@ export class PythonModuleRuntime {
     this.#pending = 0;
     this.#state = "failed";
     this.#markError(error);
+    try { this.#onError(error); } catch {}
   }
 
   #markError(error) {

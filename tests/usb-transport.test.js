@@ -85,3 +85,66 @@ test("close releases the claimed interface and clears buffered bytes", async () 
   assert.deepEqual(device.releases, [0]);
   await assert.rejects(() => transport.readExact(1), /session is closed/i);
 });
+
+test("a stalled Bulk IN transfer times out and permanently invalidates the session", async () => {
+  const device = makeDevice();
+  device.transferIn = () => new Promise(() => {});
+  const transport = new MtkUsbTransport(device, makePair(), { transferTimeoutMs: 15 });
+
+  await assert.rejects(() => transport.readExact(1), /timed out.*session invalidated/i);
+  assert.equal(transport.closed, true);
+  assert.equal(transport.claimed, false);
+  assert.equal(transport.rxBuffer.byteLength, 0);
+  await assert.rejects(() => transport.readExact(1), /timed out|session is closed/i);
+});
+
+test("a late Bulk IN result cannot repopulate the RX buffer after timeout", async () => {
+  const device = makeDevice();
+  let finishRead;
+  device.transferIn = () => new Promise(resolve => {
+    finishRead = resolve;
+  });
+  const transport = new MtkUsbTransport(device, makePair(), { transferTimeoutMs: 15 });
+
+  await assert.rejects(() => transport.readExact(1), /timed out/i);
+  finishRead({
+    status: "ok",
+    data: new DataView(new Uint8Array([0xaa, 0xbb]).buffer)
+  });
+  await new Promise(resolve => setTimeout(resolve, 0));
+
+  assert.equal(transport.closed, true);
+  assert.equal(transport.rxBuffer.byteLength, 0);
+  await assert.rejects(() => transport.readExact(1), /session is closed/i);
+});
+
+test("simultaneous exact reads are serialized and cannot consume each other's bytes", async () => {
+  const device = makeDevice([
+    new Uint8Array([1, 2]),
+    new Uint8Array([3, 4])
+  ]);
+  const transport = new MtkUsbTransport(device, makePair());
+
+  const [first, second] = await Promise.all([
+    transport.readExact(2),
+    transport.readExact(2)
+  ]);
+
+  assert.deepEqual(first, new Uint8Array([1, 2]));
+  assert.deepEqual(second, new Uint8Array([3, 4]));
+});
+
+test("closing during a pending read invalidates the session and rejects the read", async () => {
+  const device = makeDevice();
+  device.transferIn = () => new Promise(() => {});
+  const transport = new MtkUsbTransport(device, makePair(), { transferTimeoutMs: 1000 });
+
+  const pendingRead = transport.readExact(1);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  await transport.close();
+
+  await assert.rejects(() => pendingRead, /session closed|session is closed/i);
+  assert.equal(transport.closed, true);
+  assert.equal(transport.claimed, false);
+  assert.equal(transport.rxBuffer.byteLength, 0);
+});

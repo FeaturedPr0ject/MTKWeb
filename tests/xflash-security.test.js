@@ -188,7 +188,7 @@ test("failed Stage 2 storage discovery leaves stage2Ready false and clears stale
   flash.stage2Data = new Uint8Array([1]);
   flash.stage2Address = 0x200000;
   flash.bootTo = async () => true;
-  flash.sendDeviceControl = async () => new Uint8Array([98, 114, 111, 109]);
+  flash.sendDeviceControl = async () => new Uint8Array([112, 114, 101, 108, 111, 97, 100, 101, 114]);
   flash.readStatus = async () => 0;
   flash.getStorageInfo = async () => { throw new Error("mock storage failure"); };
 

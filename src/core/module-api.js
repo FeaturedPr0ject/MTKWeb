@@ -5,6 +5,8 @@ const MAX_CONTEXT_DEPTH = 8;
 const MAX_CONTEXT_KEYS = 128;
 const MAX_ARRAY_LENGTH = 256;
 const MAX_VALUE_STRING_LENGTH = 8192;
+const STORAGE_SECTOR_SIZE = 512;
+const MAX_STORAGE_READ_SECTORS = 2048;
 
 function apiError(message, code) {
   const error = new Error(message);
@@ -24,6 +26,28 @@ function requireText(value, name, maxLength = MAX_TEXT_LENGTH) {
     throw apiError(`${name} must be a non-empty string of at most ${maxLength} characters.`, "MODULE_API_INVALID_ARGUMENT");
   }
   return value;
+}
+
+function isPlainObject(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+function validateStorageReadResult(value, expectedBytes) {
+  if (!isPlainObject(value) || typeof value.data !== "string") {
+    throw apiError("Storage provider must return a base64 data string.", "MODULE_API_RESULT_INVALID");
+  }
+  const data = value.data;
+  if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(data)) {
+    throw apiError("Storage provider returned invalid base64 data.", "MODULE_API_RESULT_INVALID");
+  }
+  const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
+  const decodedBytes = data.length / 4 * 3 - padding;
+  if (decodedBytes !== expectedBytes) {
+    throw apiError("Storage provider returned an unexpected byte count.", "MODULE_API_RESULT_INVALID");
+  }
+  return Object.freeze({ data, byteLength: expectedBytes });
 }
 
 function sanitizeValue(value, depth = 0, seen = new WeakSet()) {
@@ -97,6 +121,8 @@ export function createModuleApi({ moduleManager, moduleId, providers = {} } = {}
   }
 
   const device = providers.device ?? {};
+  const da = providers.da ?? {};
+  const storage = providers.storage ?? {};
   const logger = providers.logger ?? {};
   const progress = providers.progress ?? {};
 
@@ -108,6 +134,12 @@ export function createModuleApi({ moduleManager, moduleId, providers = {} } = {}
   async function deviceCall(permission, providerName, args = []) {
     authorize(permission);
     const provider = requireFunction(device[providerName], `device.${providerName}`);
+    return sanitizeValue(await provider(...args));
+  }
+
+  async function daCall(providerName, args = []) {
+    authorize("device.da.session");
+    const provider = requireFunction(da[providerName], `da.${providerName}`);
     return sanitizeValue(await provider(...args));
   }
 
@@ -125,6 +157,36 @@ export function createModuleApi({ moduleManager, moduleId, providers = {} } = {}
       getInfo: () => deviceCall("device.info", "getInfo"),
       getChip: () => deviceCall("device.info", "getChip"),
       getSecurity: () => deviceCall("device.security.read", "getSecurity")
+    }),
+    da: Object.freeze({
+      connect: async directory => {
+        const safeDirectory = directory === undefined ? "." : requireText(directory, "DA working directory", 240);
+        return daCall("connect", [safeDirectory]);
+      },
+      configure: () => daCall("configure")
+    }),
+    storage: Object.freeze({
+      read: async ({ start, sectors, parttype = "user" } = {}) => {
+        authorize("storage.read");
+        if (!Number.isSafeInteger(start) || start < 0) {
+          throw apiError("Storage start sector must be a non-negative safe integer.", "MODULE_API_INVALID_ARGUMENT");
+        }
+        if (!Number.isSafeInteger(sectors) || sectors < 1 || sectors > MAX_STORAGE_READ_SECTORS) {
+          throw apiError(`Storage reads are limited to 1–${MAX_STORAGE_READ_SECTORS} sectors per request.`, "MODULE_API_INVALID_ARGUMENT");
+        }
+        if (parttype !== "user") {
+          throw apiError("Only the user storage region is available through this API.", "MODULE_API_INVALID_ARGUMENT");
+        }
+        const reader = requireFunction(storage.read, "storage.read");
+        const expectedBytes = sectors * STORAGE_SECTOR_SIZE;
+        const addressBytes = start * STORAGE_SECTOR_SIZE;
+        if (!Number.isSafeInteger(addressBytes) ||
+            !Number.isSafeInteger(addressBytes + expectedBytes)) {
+          throw apiError("Storage byte range exceeds the safe integer limit.", "MODULE_API_INVALID_ARGUMENT");
+        }
+        const result = await reader({ start, sectors, parttype });
+        return validateStorageReadResult(result, expectedBytes);
+      }
     }),
     logger: Object.freeze({
       info: (message, context) => logCall("info", message, context),
@@ -153,6 +215,9 @@ export const MODULE_API_METHODS = Object.freeze([
   "device.getInfo",
   "device.getChip",
   "device.getSecurity",
+  "da.connect",
+  "da.configure",
+  "storage.read",
   "logger.info",
   "logger.warn",
   "logger.error",

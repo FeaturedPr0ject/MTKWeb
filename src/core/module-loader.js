@@ -1,6 +1,14 @@
-import { validateModuleManifest } from "./module-manifest.js";
+import {
+  validateModuleManifest,
+  validatePythonPackages
+} from "./module-manifest.js";
+import { validateModulePermissions } from "./module-permissions.js";
 import { JavaScriptModuleRuntime } from "./module-runtime.js";
 import { PythonModuleRuntime } from "./python-module-runtime.js";
+import {
+  calculatePythonPackageIntegrity,
+  normalizePythonPackage
+} from "./python-package.js";
 
 const MODULE_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{1,63}$/;
 const INTEGRITY_PATTERN = /^sha256:[a-f0-9]{64}$/;
@@ -41,15 +49,25 @@ function normalizeTrustedModules(trustedModules) {
   const pins = new Map();
   for (const pin of trustedModules) {
     if (!pin || typeof pin.id !== "string" || !MODULE_ID_PATTERN.test(pin.id) ||
-        typeof pin.version !== "string" || !INTEGRITY_PATTERN.test(pin.integrity)) {
-      throw new TypeError("Each trusted module pin requires an id, version, and SHA-256 integrity.");
+        typeof pin.version !== "string" || !INTEGRITY_PATTERN.test(pin.integrity) ||
+        (pin.runtime !== "javascript" && pin.runtime !== "python") ||
+        typeof pin.entry !== "string" ||
+        !Number.isSafeInteger(pin.apiVersion) || pin.apiVersion < 1) {
+      throw new TypeError("Each trusted module pin requires id, version, runtime, entry, apiVersion, permissions, pythonPackages, and SHA-256 integrity.");
     }
     if (pins.has(pin.id)) {
       throw new TypeError("Trusted module pins must have unique ids.");
     }
+    const permissions = validateModulePermissions(pin.permissions);
+    const pythonPackages = validatePythonPackages(pin.pythonPackages ?? []);
     pins.set(pin.id, Object.freeze({
       id: pin.id,
       version: pin.version,
+      runtime: pin.runtime,
+      entry: pin.entry,
+      apiVersion: pin.apiVersion,
+      permissions: Object.freeze([...permissions].sort()),
+      pythonPackages,
       integrity: pin.integrity
     }));
   }
@@ -67,6 +85,7 @@ export class ModuleLoader {
   #pins;
   #apiVersion;
   #maxSourceBytes;
+  #onPythonConsole;
   #loaded = new Map();
   #loading = new Set();
 
@@ -80,7 +99,8 @@ export class ModuleLoader {
     trustedModules,
     subtle = globalThis.crypto?.subtle,
     apiVersion = 1,
-    maxSourceBytes = DEFAULT_MAX_SOURCE_BYTES
+    maxSourceBytes = DEFAULT_MAX_SOURCE_BYTES,
+    onPythonConsole = () => {}
   } = {}) {
     if (!moduleManager || typeof moduleManager.register !== "function" ||
         typeof moduleManager.markLoaded !== "function" ||
@@ -115,6 +135,9 @@ export class ModuleLoader {
         maxSourceBytes > 16 * 1024 * 1024) {
       throw new RangeError("maxSourceBytes must be between 1 byte and 16 MiB.");
     }
+    if (typeof onPythonConsole !== "function") {
+      throw new TypeError("onPythonConsole must be a function.");
+    }
 
     this.#manager = moduleManager;
     this.#fetchModule = fetchModule;
@@ -126,6 +149,7 @@ export class ModuleLoader {
     this.#pins = normalizeTrustedModules(trustedModules);
     this.#apiVersion = apiVersion;
     this.#maxSourceBytes = maxSourceBytes;
+    this.#onPythonConsole = onPythonConsole;
   }
 
   list() {
@@ -171,15 +195,45 @@ export class ModuleLoader {
       }
 
       const pin = this.#pins.get(moduleId);
-      if (!pin || pin.version !== manifest.version || pin.integrity !== manifest.integrity) {
-        throw loaderError("Module does not match a trusted version and integrity pin.", "MODULE_NOT_TRUSTED");
+      const normalizedPermissions = [...manifest.permissions].sort();
+      if (!pin ||
+          pin.version !== manifest.version ||
+          pin.runtime !== manifest.runtime ||
+          pin.entry !== manifest.entry ||
+          pin.apiVersion !== manifest.apiVersion ||
+          pin.integrity !== manifest.integrity ||
+          JSON.stringify(pin.permissions) !== JSON.stringify(normalizedPermissions) ||
+          JSON.stringify(pin.pythonPackages) !== JSON.stringify(manifest.pythonPackages)) {
+        throw loaderError("Module does not match its trusted version, entry, runtime, permissions, package set, and integrity pin.", "MODULE_NOT_TRUSTED");
       }
 
-      const sourceBytes = toSourceBytes(packageData.source);
-      if (sourceBytes.byteLength > this.#maxSourceBytes) {
-        throw loaderError("Module source exceeds the configured size limit.", "MODULE_SOURCE_TOO_LARGE");
+      let pythonPackage = null;
+      let actualIntegrity;
+      if (manifest.runtime === "python") {
+        pythonPackage = normalizePythonPackage({
+          entry: manifest.entry,
+          source: packageData.source,
+          files: packageData.files
+        }, {
+          maxTotalBytes: this.#maxSourceBytes
+        });
+        actualIntegrity = packageData.files === undefined
+          ? await calculateModuleIntegrity(packageData.source, this.#subtle)
+          : await calculatePythonPackageIntegrity(pythonPackage.files, this.#subtle);
+      } else {
+        if (packageData.files !== undefined) {
+          throw loaderError("Multi-file packages are currently supported only by the Python runtime.", "MODULE_PACKAGE_FORMAT_UNSUPPORTED");
+        }
+        if (manifest.pythonPackages.length) {
+          throw loaderError("Pyodide packages can only be declared by Python modules.", "MODULE_PACKAGE_FORMAT_UNSUPPORTED");
+        }
+        const sourceBytes = toSourceBytes(packageData.source);
+        if (sourceBytes.byteLength > this.#maxSourceBytes) {
+          throw loaderError("Module source exceeds the configured size limit.", "MODULE_SOURCE_TOO_LARGE");
+        }
+        actualIntegrity = await calculateModuleIntegrity(packageData.source, this.#subtle);
       }
-      const actualIntegrity = await calculateModuleIntegrity(packageData.source, this.#subtle);
+
       if (actualIntegrity !== manifest.integrity) {
         throw loaderError("Module source SHA-256 does not match its manifest.", "MODULE_INTEGRITY_MISMATCH");
       }
@@ -211,12 +265,17 @@ export class ModuleLoader {
           moduleId,
           bridge,
           pyodideIndexURL: this.#pyodideIndexURL,
+          pythonPackages: manifest.pythonPackages,
+          onConsole: event => this.#onPythonConsole(Object.freeze({
+            moduleId,
+            ...event
+          })),
           workerFactory: options => this.#pythonWorkerFactory(Object.freeze({
             ...options,
             manifest
           }))
         });
-        await runtime.start(packageData.source);
+        await runtime.start(pythonPackage);
       } else {
         throw loaderError("Unsupported module runtime.", "MODULE_RUNTIME_UNSUPPORTED");
       }

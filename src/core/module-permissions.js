@@ -1,6 +1,8 @@
 export const MODULE_PERMISSIONS = Object.freeze([
   "device.info",
   "device.security.read",
+  "device.da.session",
+  "storage.read",
   "logger",
   "progress"
 ]);

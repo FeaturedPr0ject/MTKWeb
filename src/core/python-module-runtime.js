@@ -1,3 +1,5 @@
+import { validatePythonPackages } from "./module-manifest.js";
+
 const DEFAULT_START_TIMEOUT_MS = 30000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 5000;
 
@@ -15,6 +17,27 @@ function isWorkerLike(worker) {
     typeof worker.removeEventListener === "function";
 }
 
+function normalizeStartPayload(input) {
+  if (typeof input === "string") {
+    if (!input.trim()) throw pythonRuntimeError("Python source is empty.", "MODULE_SOURCE_INVALID");
+    return { source: input };
+  }
+  if (!input || typeof input !== "object" ||
+      typeof input.entry !== "string" ||
+      !input.files || typeof input.files !== "object" || Array.isArray(input.files)) {
+    throw pythonRuntimeError("Python package payload is invalid.", "PYTHON_PACKAGE_INVALID");
+  }
+  const source = input.files[input.entry];
+  if (typeof source !== "string" || !source.trim()) {
+    throw pythonRuntimeError("Python package entry file is missing or empty.", "PYTHON_PACKAGE_INVALID");
+  }
+  return {
+    source,
+    entry: input.entry,
+    files: input.files
+  };
+}
+
 export class PythonModuleRuntime {
   #manager;
   #moduleId;
@@ -23,6 +46,8 @@ export class PythonModuleRuntime {
   #pyodideIndexURL;
   #startTimeoutMs;
   #requestTimeoutMs;
+  #pythonPackages;
+  #onConsole;
   #worker = null;
   #listeners = null;
   #state = "stopped";
@@ -39,7 +64,9 @@ export class PythonModuleRuntime {
     workerFactory,
     pyodideIndexURL = "https://cdn.jsdelivr.net/pyodide/v0.27.7/full/",
     startTimeoutMs = DEFAULT_START_TIMEOUT_MS,
-    requestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS
+    requestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+    pythonPackages = [],
+    onConsole = () => {}
   } = {}) {
     if (!moduleManager || typeof moduleManager.assertEnabled !== "function" ||
         typeof moduleManager.get !== "function" || typeof moduleManager.markError !== "function") {
@@ -57,6 +84,7 @@ export class PythonModuleRuntime {
     if (!Number.isSafeInteger(requestTimeoutMs) || requestTimeoutMs < 1 || requestTimeoutMs > 120000) {
       throw new RangeError("requestTimeoutMs must be between 1 and 120000.");
     }
+    if (typeof onConsole !== "function") throw new TypeError("onConsole must be a function.");
     this.#manager = moduleManager;
     this.#moduleId = moduleId;
     this.#bridge = bridge;
@@ -64,14 +92,16 @@ export class PythonModuleRuntime {
     this.#pyodideIndexURL = pyodideIndexURL.endsWith("/") ? pyodideIndexURL : pyodideIndexURL + "/";
     this.#startTimeoutMs = startTimeoutMs;
     this.#requestTimeoutMs = requestTimeoutMs;
+    this.#pythonPackages = validatePythonPackages(pythonPackages);
+    this.#onConsole = onConsole;
   }
 
   get state() { return this.#state; }
   get pendingRequests() { return this.#pending; }
 
-  async start(source) {
+  async start(input) {
     if (this.#state !== "stopped") throw pythonRuntimeError("Python runtime is not stopped.", "MODULE_RUNTIME_INVALID_STATE");
-    if (typeof source !== "string" || !source.trim()) throw pythonRuntimeError("Python source is empty.", "MODULE_SOURCE_INVALID");
+    const payload = normalizeStartPayload(input);
     this.#manager.assertEnabled(this.#moduleId);
     const record = this.#manager.get(this.#moduleId);
     if (record?.manifest?.runtime !== "python") {
@@ -104,7 +134,12 @@ export class PythonModuleRuntime {
           reject(pythonRuntimeError("Pyodide initialization timed out.", "PYTHON_RUNTIME_START_TIMEOUT"));
         }, this.#startTimeoutMs);
       });
-      worker.postMessage({ type: "initialize", source, pyodideIndexURL: this.#pyodideIndexURL });
+      worker.postMessage({
+        type: "initialize",
+        ...payload,
+        pyodideIndexURL: this.#pyodideIndexURL,
+        pythonPackages: this.#pythonPackages
+      });
       await ready;
       if (generation !== this.#generation || this.#state !== "starting") {
         throw pythonRuntimeError("Python runtime startup was canceled.", "MODULE_RUNTIME_START_CANCELED");
@@ -141,6 +176,18 @@ export class PythonModuleRuntime {
     if (message?.type === "ready" && this.#state === "starting") {
       clearTimeout(this.#startTimer);
       this.#readyResolve?.(true);
+      return;
+    }
+    if (message?.type === "console") {
+      if ((message.stream === "stdout" || message.stream === "stderr") &&
+          typeof message.text === "string") {
+        try {
+          this.#onConsole(Object.freeze({
+            stream: message.stream,
+            text: message.text.slice(0, 8192)
+          }));
+        } catch {}
+      }
       return;
     }
     if (message?.type === "runtime-error") {

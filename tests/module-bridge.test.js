@@ -29,6 +29,17 @@ function providers(overrides = {}) {
       getSecurity: async () => ({ available: true, sbc: true }),
       ...overrides.device
     },
+    da: {
+      connect: async directory => ({ connected: true, directory }),
+      configure: async () => ({ configured: true }),
+      ...overrides.da
+    },
+    storage: {
+      read: async ({ sectors }) => ({
+        data: Buffer.alloc(sectors * 512).toString("base64")
+      }),
+      ...overrides.storage
+    },
     logger: {
       info: async (message, context) => calls.push(["info", message, context]),
       warn: async (message, context) => calls.push(["warn", message, context]),
@@ -47,6 +58,9 @@ test("exposes only the documented Core API methods", () => {
     "device.getInfo",
     "device.getChip",
     "device.getSecurity",
+    "da.connect",
+    "da.configure",
+    "storage.read",
     "logger.info",
     "logger.warn",
     "logger.error",
@@ -234,8 +248,16 @@ test("rejects binary and unsafe provider result values", async () => {
   assert.equal(result.error.code, "MODULE_API_RESULT_INVALID");
 });
 
-test("does not expose device write, erase, payload, or DA methods", () => {
-  const forbidden = ["device.write", "device.erase", "device.payload", "device.runDa"];
+test("does not expose destructive storage or arbitrary DA command methods", () => {
+  const forbidden = [
+    "storage.write",
+    "storage.erase",
+    "da.upload",
+    "da.execute",
+    "da.flash",
+    "device.erase",
+    "device.payload"
+  ];
   for (const method of forbidden) {
     assert.equal(MODULE_API_METHODS.includes(method), false);
   }

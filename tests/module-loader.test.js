@@ -7,9 +7,14 @@ import {
   ModuleLoader,
   calculateModuleIntegrity
 } from "../src/core/module-loader.js";
+import {
+  calculatePythonPackageIntegrity,
+  normalizePythonPackage
+} from "../src/core/python-package.js";
 
 class FakeWorker {
   listeners = new Map();
+  sent = [];
   terminated = false;
 
   addEventListener(type, listener) {
@@ -22,8 +27,9 @@ class FakeWorker {
     this.listeners.get(type)?.delete(listener);
   }
 
-  postMessage() {
+  postMessage(message) {
     if (this.terminated) throw new Error("Worker terminated");
+    this.sent.push(message);
   }
 
   terminate() {
@@ -63,16 +69,26 @@ async function createFixture(overrides = {}) {
   const worker = overrides.worker ?? new FakeWorker();
   const loader = new ModuleLoader({
     moduleManager: manager,
-    fetchModule: overrides.fetchModule ?? (async () => ({ manifest, source: moduleSource })),
+    fetchModule: overrides.fetchModule ?? (async () => ({
+      manifest,
+      source: moduleSource,
+      ...(overrides.files === undefined ? {} : { files: overrides.files })
+    })),
     workerFactory: overrides.workerFactory ?? (() => worker),
     bridgeFactory: () => ({ handleMessage: async () => ({ ok: true }) }),
     pythonWorkerFactory: overrides.pythonWorkerFactory,
     trustedModules: overrides.trustedModules ?? [{
       id: "verified-module",
-      version: "1.0.0",
-      integrity
+      version: manifest.version,
+      runtime: manifest.runtime,
+      entry: manifest.entry,
+      apiVersion: manifest.apiVersion ?? 1,
+      permissions: manifest.permissions,
+      pythonPackages: manifest.pythonPackages ?? [],
+      integrity: manifest.integrity
     }],
     subtle: webcrypto.subtle,
+    onPythonConsole: overrides.onPythonConsole,
     ...overrides.loaderOptions
   });
   return { integrity, manifest, manager, worker, loader };
@@ -140,13 +156,26 @@ test("rejects a source whose bytes do not match the pinned integrity", async () 
   assert.equal(manager.get("verified-module"), null);
 });
 
-test("rejects modules that are not present in the trust pin set", async () => {
+test("rejects modules that do not match the complete trusted manifest pin", async () => {
   const { loader } = await createFixture({
     trustedModules: [{
       id: "verified-module",
       version: "9.9.9",
+      runtime: "javascript",
+      entry: "index.js",
+      apiVersion: 1,
+      permissions: ["logger"],
       integrity: "sha256:" + "b".repeat(64)
     }]
+  });
+  await assert.rejects(() => loader.load("verified-module"), {
+    code: "MODULE_NOT_TRUSTED"
+  });
+});
+
+test("rejects manifest permission escalation beyond the trusted pin", async () => {
+  const { loader } = await createFixture({
+    manifest: { permissions: ["logger", "storage.read"] }
   });
   await assert.rejects(() => loader.load("verified-module"), {
     code: "MODULE_NOT_TRUSTED"
@@ -175,8 +204,94 @@ test("loads a trusted Python module through the Pyodide Worker runtime", async (
   assert.equal(loaded.manifest.runtime, "python");
   assert.equal(loaded.runtime.state, "running");
   assert.equal(manager.get("verified-module").state, "enabled");
+  assert.equal(worker.sent[0].entry, "main.py");
+  assert.deepEqual(worker.sent[0].files, { "main.py": "print('hello from python')" });
   await loader.unload("verified-module");
   assert.equal(worker.terminated, true);
+});
+
+test("loads an integrity-pinned Python package with multiple importable files", async () => {
+  const source = "from sample.helper import value\nprint(value)";
+  const files = {
+    "sample/__init__.py": "",
+    "sample/helper.py": "value = 42"
+  };
+  const normalized = normalizePythonPackage({
+    entry: "main.py",
+    source,
+    files
+  });
+  const integrity = await calculatePythonPackageIntegrity(normalized.files, webcrypto.subtle);
+  const worker = new ReadyWorker();
+  const output = [];
+  const { loader } = await createFixture({
+    source,
+    files,
+    worker,
+    manifest: {
+      runtime: "python",
+      entry: "main.py",
+      permissions: ["logger"],
+      pythonPackages: ["pycryptodome"],
+      integrity
+    },
+    trustedModules: [{
+      id: "verified-module",
+      version: "1.0.0",
+      runtime: "python",
+      entry: "main.py",
+      apiVersion: 1,
+      permissions: ["logger"],
+      pythonPackages: ["pycryptodome"],
+      integrity
+    }],
+    pythonWorkerFactory: () => worker,
+    onPythonConsole: event => output.push(event)
+  });
+  const loaded = await loader.load("verified-module");
+  assert.equal(loaded.runtime.state, "running");
+  assert.equal(worker.sent[0].entry, "main.py");
+  assert.deepEqual(worker.sent[0].pythonPackages, ["pycryptodome"]);
+  assert.equal(worker.sent[0].files["sample/helper.py"], "value = 42");
+  worker.emit("message", { type: "console", stream: "stdout", text: "42" });
+  assert.deepEqual(output, [{
+    moduleId: "verified-module",
+    stream: "stdout",
+    text: "42"
+  }]);
+  await loader.unload("verified-module");
+});
+
+test("rejects a modified file inside a multi-file Python package", async () => {
+  const source = "from helper import value";
+  const files = { "helper.py": "value = 1" };
+  const normalized = normalizePythonPackage({
+    entry: "main.py",
+    source,
+    files
+  });
+  const integrity = await calculatePythonPackageIntegrity(normalized.files, webcrypto.subtle);
+  const { loader } = await createFixture({
+    source,
+    files: { "helper.py": "value = 2" },
+    manifest: {
+      runtime: "python",
+      entry: "main.py",
+      integrity
+    },
+    trustedModules: [{
+      id: "verified-module",
+      version: "1.0.0",
+      runtime: "python",
+      entry: "main.py",
+      apiVersion: 1,
+      permissions: ["logger"],
+      integrity
+    }]
+  });
+  await assert.rejects(() => loader.load("verified-module"), {
+    code: "MODULE_INTEGRITY_MISMATCH"
+  });
 });
 
 test("rejects API version mismatches", async () => {

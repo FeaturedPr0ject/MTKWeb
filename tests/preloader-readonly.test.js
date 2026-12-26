@@ -188,7 +188,7 @@ test("SEND_AUTH rejects every non-zero status and does not mark DAA authenticate
   transport.readU16 = async () => 1;
   const preloader = new MtkPreloader(transport, { readOnly: false });
   preloader.initialized = true;
-  preloader.info = { security: { configurationKnown: true, daa: true, daaAuthenticated: false } };
+  preloader.info = { security: { configurationKnown: true, daa: true, daaAuthenticated: true } };
 
   await assert.rejects(() => preloader.sendAuth(new Uint8Array([1, 2])), /SEND_AUTH rejected with status 0x1/);
   assert.equal(preloader.info.security.daaAuthenticated, false);
@@ -199,7 +199,7 @@ test("SEND_CERT rejects every non-zero status and does not mark certificate acce
   transport.readU16 = async () => 2;
   const preloader = new MtkPreloader(transport, { readOnly: false });
   preloader.initialized = true;
-  preloader.info = { security: { configurationKnown: true, certificateRequired: true, certificateAccepted: false } };
+  preloader.info = { security: { configurationKnown: true, certificateRequired: true, certificateAccepted: true } };
 
   await assert.rejects(() => preloader.sendRootCert(new Uint8Array([1, 2])), /SEND_CERT rejected with status 0x2/);
   assert.equal(preloader.info.security.certificateAccepted, false);
@@ -224,7 +224,7 @@ test("failed optional authorization keeps Preloader uninitialized", async () => 
   );
   assert.equal(preloader.initialized, false);
   assert.equal(preloader.initializing, false);
-  assert.equal(preloader.info.initialized, false);
+  assert.equal(preloader.info, null);
 });
 
 
@@ -242,4 +242,51 @@ test("authorization uploads are allowed during verified initialization", async (
   const result = await preloader.sendAuth(new Uint8Array([1, 2]));
   assert.equal(result.bytesSent, 2);
   assert.equal(preloader.info.security.daaAuthenticated, false);
+});
+
+test("concurrent Preloader initialization is rejected", async () => {
+  const transport = createTransport();
+  let releaseFirst;
+  const gate = new Promise(resolve => { releaseFirst = resolve; });
+  let calls = 0;
+  transport.echo = async () => {
+    calls++;
+    if (calls === 1) await gate;
+    throw new Error("mock transport failure");
+  };
+  const preloader = new MtkPreloader(transport, { readOnly: true });
+
+  const first = preloader.initialize();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  await assert.rejects(() => preloader.initialize(), /already in progress/);
+  releaseFirst();
+  await assert.rejects(() => first, /identification failed/);
+
+  assert.equal(preloader.initializationInFlight, false);
+  assert.equal(preloader.initialized, false);
+  assert.equal(preloader.initializing, false);
+  assert.equal(preloader.info, null);
+});
+
+test("a failed direct authorization retry clears previously accepted state", async () => {
+  const transport = createTransport();
+  transport.readU32 = async () => 2;
+  transport.readU16 = async () => 1;
+  const preloader = new MtkPreloader(transport, { readOnly: false });
+  preloader.initialized = true;
+  preloader.info = {
+    security: {
+      configurationKnown: true,
+      daa: true,
+      daaAuthenticated: true,
+      certificateRequired: true,
+      certificateAccepted: true
+    }
+  };
+
+  await assert.rejects(() => preloader.sendAuth(new Uint8Array([1, 2])), /SEND_AUTH rejected/);
+  assert.equal(preloader.info.security.daaAuthenticated, false);
+
+  await assert.rejects(() => preloader.sendRootCert(new Uint8Array([1, 2])), /SEND_CERT rejected/);
+  assert.equal(preloader.info.security.certificateAccepted, false);
 });

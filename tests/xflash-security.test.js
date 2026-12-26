@@ -201,3 +201,62 @@ test("failed Stage 2 storage discovery leaves stage2Ready false and clears stale
   assert.equal(flash.storage, null);
   assert.deepEqual(flash.packetLength, { write: 0x10000, read: 0x100000 });
 });
+
+test("a failed new Stage 1 attempt clears all previous stage state", async () => {
+  const flash = new MtkXFlash(createTransport(), {
+    readOnly: false,
+    security: { configurationKnown: true, sbc: false, sla: false, daa: false, certificateRequired: false, memoryWriteAuth: false }
+  });
+  flash.stage1Ready = true;
+  flash.stage2Ready = true;
+  flash.stage2Address = 0x200000;
+  flash.stage2Size = 128;
+  flash.stage2Data = new Uint8Array([1, 2, 3]);
+  flash.connectionAgent = "preloader";
+  flash.storage = { flashType: "emmc" };
+
+  await assert.rejects(() => flash.uploadStage1(null, null), /Preloader must be initialized/);
+  assert.equal(flash.stage1Ready, false);
+  assert.equal(flash.stage2Ready, false);
+  assert.equal(flash.stage2Address, null);
+  assert.equal(flash.stage2Size, 0);
+  assert.equal(flash.stage2Data, null);
+  assert.equal(flash.connectionAgent, null);
+  assert.equal(flash.storage, null);
+  assert.equal(flash.stage1InFlight, false);
+});
+
+test("Stage 2 initialization rejects concurrent attempts and clears partial state on failure", async () => {
+  const flash = new MtkXFlash(createTransport(), {
+    readOnly: false,
+    security: { configurationKnown: true, sbc: false, sla: false, daa: false, certificateRequired: false, memoryWriteAuth: false }
+  });
+  flash.stage1Ready = true;
+  flash.stage2Data = new Uint8Array([1, 2, 3]);
+  flash.stage2Address = 0x200000;
+  flash.stage2Ready = true;
+  flash.storage = { flashType: "emmc" };
+  flash.connectionAgent = "stale";
+  let releaseFirst;
+  const gate = new Promise(resolve => { releaseFirst = resolve; });
+  let calls = 0;
+  flash.sendDeviceControl = async () => {
+    calls++;
+    if (calls === 1) await gate;
+    if (calls === 3) return new TextEncoder().encode("preloader");
+    return new Uint8Array();
+  };
+  flash.readStatus = async () => 0;
+  flash.bootTo = async () => { throw new Error("mock Stage 2 boot failure"); };
+
+  const first = flash.bootStage2();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  await assert.rejects(() => flash.bootStage2(), /already in progress/);
+  releaseFirst();
+  await assert.rejects(() => first, /mock Stage 2 boot failure/);
+
+  assert.equal(flash.stage2Ready, false);
+  assert.equal(flash.storage, null);
+  assert.equal(flash.connectionAgent, null);
+  assert.equal(flash.stage2InFlight, false);
+});

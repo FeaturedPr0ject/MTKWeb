@@ -51,6 +51,16 @@ export class ModuleManager {
     return true;
   }
 
+  assertEnabled(moduleId) {
+    const record = this.#requireRecord(moduleId);
+    if (record.state !== "enabled") {
+      const error = new Error(`Module "${moduleId}" is not enabled.`);
+      error.code = "MODULE_NOT_ENABLED";
+      throw error;
+    }
+    return record;
+  }
+
   get(moduleId) {
     return this.#registry.get(moduleId);
   }

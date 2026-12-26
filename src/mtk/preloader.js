@@ -66,6 +66,7 @@ export class MtkPreloader {
     this.options = options;
     this.initialized = false;
     this.initializing = false;
+    this.initializationInFlight = false;
     this.info = null;
     this.readOnly = options.readOnly !== false;
   }
@@ -346,6 +347,23 @@ export class MtkPreloader {
   }
 
   async initialize(options = {}) {
+    if (this.initializationInFlight) {
+      throw new Error("Preloader initialization is already in progress.");
+    }
+    this.initializationInFlight = true;
+    try {
+      return await this.#initialize(options);
+    } catch (error) {
+      this.initialized = false;
+      this.initializing = false;
+      this.info = null;
+      throw error;
+    } finally {
+      this.initializationInFlight = false;
+    }
+  }
+
+  async #initialize(options = {}) {
     this.initialized = false;
     this.initializing = false;
     this.info = null;
@@ -569,27 +587,43 @@ export class MtkPreloader {
 
   async sendAuth(authData) {
     this.assertAuthorizationUploadAllowed("DAA");
-    const prepared = this.prepareUploadBuffer(authData);
-    await this.transport.echo(new Uint8Array([0xe2]));
-    await this.transport.write(u32be(prepared.data.byteLength));
-    const reportedLength = await this.transport.readU32();
-    if (reportedLength !== prepared.data.byteLength) {
-      throw new Error("SEND_AUTH length mismatch: device reported " + reportedLength +
-        ", expected " + prepared.data.byteLength + ".");
+    this.info.security.daaAuthenticated = false;
+    try {
+      const prepared = this.prepareUploadBuffer(authData);
+      await this.transport.echo(new Uint8Array([0xe2]));
+      await this.transport.write(u32be(prepared.data.byteLength));
+      const reportedLength = await this.transport.readU32();
+      if (reportedLength !== prepared.data.byteLength) {
+        throw new Error("SEND_AUTH length mismatch: device reported " + reportedLength +
+          ", expected " + prepared.data.byteLength + ".");
+      }
+      const status = await this.transport.readU16();
+      if (status !== 0) throw new Error("SEND_AUTH rejected with status 0x" + status.toString(16));
+      const result = await this.#transferData(prepared.data, prepared.checksum);
+      this.info.security.daaAuthenticated = true;
+      return result;
+    } catch (error) {
+      this.info.security.daaAuthenticated = false;
+      throw error;
     }
-    const status = await this.transport.readU16();
-    if (status !== 0) throw new Error("SEND_AUTH rejected with status 0x" + status.toString(16));
-    return this.#transferData(prepared.data, prepared.checksum);
   }
 
   async sendRootCert(certData) {
     this.assertAuthorizationUploadAllowed("CERT");
-    const prepared = this.prepareUploadBuffer(certData);
-    await this.transport.echo(new Uint8Array([0xe0]));
-    await this.transport.echo(u32be(prepared.data.byteLength));
-    const status = await this.transport.readU16();
-    if (status !== 0) throw new Error("SEND_CERT rejected with status 0x" + status.toString(16));
-    return this.#transferData(prepared.data, prepared.checksum);
+    this.info.security.certificateAccepted = false;
+    try {
+      const prepared = this.prepareUploadBuffer(certData);
+      await this.transport.echo(new Uint8Array([0xe0]));
+      await this.transport.echo(u32be(prepared.data.byteLength));
+      const status = await this.transport.readU16();
+      if (status !== 0) throw new Error("SEND_CERT rejected with status 0x" + status.toString(16));
+      const result = await this.#transferData(prepared.data, prepared.checksum);
+      this.info.security.certificateAccepted = true;
+      return result;
+    } catch (error) {
+      this.info.security.certificateAccepted = false;
+      throw error;
+    }
   }
 
   async sendDa(address, size, signatureLength, data) {

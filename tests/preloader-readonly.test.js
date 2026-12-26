@@ -115,3 +115,57 @@ test("DA transfer and execution remain blocked when target protections are activ
   );
   assert.equal(transport.calls.length, 0);
 });
+
+
+test("authorization uploads require a known target configuration and matching requirement", async () => {
+  const transport = createTransport();
+  const preloader = new MtkPreloader(transport, { readOnly: false });
+  preloader.initialized = true;
+  preloader.info = { security: { configurationKnown: false, daa: true, certificateRequired: true } };
+
+  await assert.rejects(
+    () => preloader.sendAuth(new Uint8Array([1, 2])),
+    /target security configuration is unknown/
+  );
+  await assert.rejects(
+    () => preloader.sendRootCert(new Uint8Array([1, 2])),
+    /target security configuration is unknown/
+  );
+  assert.equal(transport.calls.length, 0);
+});
+
+test("authorization uploads cannot be sent when the target did not request them", async () => {
+  const transport = createTransport();
+  const preloader = new MtkPreloader(transport, { readOnly: false });
+  preloader.initialized = true;
+  preloader.info = {
+    security: {
+      configurationKnown: true,
+      daa: false,
+      certificateRequired: false
+    }
+  };
+
+  await assert.rejects(
+    () => preloader.sendAuth(new Uint8Array([1, 2])),
+    /target did not report this requirement/
+  );
+  await assert.rejects(
+    () => preloader.sendRootCert(new Uint8Array([1, 2])),
+    /target did not report this requirement/
+  );
+  assert.equal(transport.calls.length, 0);
+});
+
+test("generic binary uploads require a verified unprotected target", async () => {
+  const transport = createTransport();
+  const preloader = new MtkPreloader(transport, { readOnly: false });
+  preloader.initialized = true;
+  preloader.info = { security: { configurationKnown: false } };
+
+  await assert.rejects(
+    () => preloader.uploadData(new Uint8Array([1, 2]), 0),
+    /target security configuration is unknown/
+  );
+  assert.equal(transport.calls.length, 0);
+});

@@ -402,7 +402,8 @@ export class MtkXFlash {
     }
   }
 
-  async sendEmi(emiData) {
+  async sendEmi(emiData, transactionHeld = false) {
+    if (!transactionHeld) return this.transport.runExclusive(() => this.sendEmi(emiData, true));
     this.assertWriteAllowed("EMI initialization");
     if (!this.stage1Ready) throw new Error("XFlash Stage 1 must be ready before EMI initialization.");
     this.assertMemoryWriteAuthorized("EMI initialization");
@@ -416,7 +417,8 @@ export class MtkXFlash {
     return true;
   }
 
-  async bootTo(address, data, options = {}) {
+  async bootTo(address, data, options = {}, transactionHeld = false) {
+    if (!transactionHeld) return this.transport.runExclusive(() => this.bootTo(address, data, options, true));
     this.assertWriteAllowed("DA boot execution");
     this.assertMemoryWriteAuthorized("DA boot execution");
     const bytes = asBytes(data);
@@ -480,14 +482,14 @@ export class MtkXFlash {
           throw new Error("No safe GitHub Preloader/EMI match was found. No local firmware folder is required; check the log for the online catalog search result.");
         }
         this.progress("Initializing external DRAM with automatically matched EMI…");
-        await this.sendEmi(emiData);
+        await this.sendEmi(emiData, true);
       }
 
       this.progress("Booting XFlash DA Stage 2…");
-      await this.bootTo(this.stage2Address, this.stage2Data);
+      await this.bootTo(this.stage2Address, this.stage2Data, {}, true);
       this.progress("DA Stage 2 booted. Querying storage devices…");
-      const storage = await this.getStorageInfo();
-      const packetLength = await this.getPacketLength();
+      const storage = await this.getStorageInfo(true);
+      const packetLength = await this.getPacketLength(true);
       this.storage = storage;
       this.packetLength = packetLength;
       this.stage2Ready = true;
@@ -537,7 +539,8 @@ export class MtkXFlash {
     return response;
   }
 
-  async getPacketLength() {
+  async getPacketLength(transactionHeld = false) {
+    if (!transactionHeld) return this.transport.runExclusive(() => this.getPacketLength(true));
     const data = await this.getDeviceControlData(XFLASH_COMMANDS.GET_PACKET_LENGTH, "GET_PACKET_LENGTH");
     if (data.byteLength < 8) throw new Error("GET_PACKET_LENGTH response is truncated.");
     const write = readU32le(data, 0);
@@ -648,7 +651,8 @@ export class MtkXFlash {
     }
   }
 
-  async getStorageInfo() {
+  async getStorageInfo(transactionHeld = false) {
+    if (!transactionHeld) return this.transport.runExclusive(() => this.getStorageInfo(true));
     const ram = await this.getRamInfo();
     const emmc = await this.getEmmcInfo();
     const nand = await this.getNandInfo();
@@ -776,7 +780,8 @@ export class MtkXFlash {
     return joinBytes(...chunks);
   }
 
-  async writeFlash(options = {}) {
+  async writeFlash(options = {}, transactionHeld = false) {
+    if (!transactionHeld) return this.transport.runExclusive(() => this.writeFlash(options, true));
     this.assertWriteAllowed("flash writes");
     this.requireStage2();
     if (options.confirmed !== true) throw new Error("Flash writes require explicit confirmation.");
@@ -833,7 +838,8 @@ export class MtkXFlash {
     return { bytesWritten: length };
   }
 
-  async eraseFlash(options = {}) {
+  async eraseFlash(options = {}, transactionHeld = false) {
+    if (!transactionHeld) return this.transport.runExclusive(() => this.eraseFlash(options, true));
     this.assertWriteAllowed("flash erasure");
     this.requireStage2();
     if (options.confirmed !== true) throw new Error("Flash erasure requires explicit confirmation.");

@@ -224,4 +224,5 @@ test("failed optional authorization keeps Preloader uninitialized", async () => 
   );
   assert.equal(preloader.initialized, false);
   assert.equal(preloader.initializing, false);
+  assert.equal(preloader.info.initialized, false);
 });

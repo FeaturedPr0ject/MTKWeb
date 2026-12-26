@@ -48,7 +48,10 @@ test("XFlash DA Stage 1 upload is blocked by active target protections before US
   });
 
   await assert.rejects(
-    () => flash.uploadStage1({ initialized: true, info: { chip: {} } }, {}),
+    () => flash.uploadStage1({
+      initialized: true,
+      info: { chip: {}, security: { configurationKnown: true, sbc: true } }
+    }, {}),
     /blocked by target security: SBC/
   );
   assert.equal(transport.calls.length, 0);

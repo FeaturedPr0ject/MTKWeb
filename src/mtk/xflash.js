@@ -568,6 +568,7 @@ export class MtkXFlash {
       }
       throw new Error("GET_RAM_INFO returned an unsupported data length.");
     } catch (error) {
+      if (isTransportFailure(error)) throw error;
       return { error: error.message, sram: null, dram: null };
     }
   }
@@ -593,6 +594,7 @@ export class MtkXFlash {
         userSize: sizes[7], cid, firmwareVersion, unknown: data.slice(offset)
       };
     } catch (error) {
+      if (isTransportFailure(error)) throw error;
       return { error: error.message, type: 0 };
     }
   }
@@ -612,6 +614,7 @@ export class MtkXFlash {
         nandId: data.slice(33, 45)
       };
     } catch (error) {
+      if (isTransportFailure(error)) throw error;
       return { error: error.message, type: 0 };
     }
   }
@@ -626,6 +629,7 @@ export class MtkXFlash {
         availableSize: Number(readU64le(data, 8))
       };
     } catch (error) {
+      if (isTransportFailure(error)) throw error;
       return { error: error.message, type: 0 };
     }
   }
@@ -647,6 +651,7 @@ export class MtkXFlash {
         serial: data.slice(offset + 30, offset + 42)
       };
     } catch (error) {
+      if (isTransportFailure(error)) throw error;
       return { error: error.message, type: 0 };
     }
   }
@@ -697,8 +702,7 @@ export class MtkXFlash {
       };
       const result = map[partition];
       if (!result) throw new Error("Unsupported eMMC partition: " + partition);
-      if (!result[2] && partition !== "rpmb") throw new Error("The selected eMMC partition has zero capacity.");
-      return { storage: result[0], partType: result[1], capacity: result[2], length: len ? Math.min(len, result[2]) : result[2] };
+      return resolveStorageRange(result[0], result[1], result[2], len, "eMMC " + partition);
     }
 
     if (type === "ufs") {
@@ -715,15 +719,36 @@ export class MtkXFlash {
       };
       const result = map[partition];
       if (!result) throw new Error("Unsupported UFS logical unit: " + partition);
-      return { storage: XFLASH_STORAGE.UFS, partType: result[0], capacity: result[1], length: len ? Math.min(len, result[1]) : result[1] };
+      if (partition === "rpmb" || partition === "lu3") {
+        throw new Error("UFS LU3/RPMB capacity is not available because this DA response parser has not verified its size field.");
+      }
+      return resolveStorageRange(XFLASH_STORAGE.UFS, result[0], result[1], len, "UFS " + partition);
     }
 
     if (type === "nand") {
-      return { storage: XFLASH_STORAGE.NAND, partType: XFLASH_PARTITIONS.EMMC_USER, capacity: this.storage.nand.totalSize, length: len ? Math.min(len, this.storage.nand.totalSize) : this.storage.nand.totalSize };
+      if (this.storage.nand?.supportsRawRead !== true) {
+        throw new Error("Raw NAND reads are disabled: READ_DATA partition semantics, ECC, OOB and bad-block handling are not verified.");
+      }
+      return resolveStorageRange(
+        XFLASH_STORAGE.NAND,
+        XFLASH_PARTITIONS.EMMC_USER,
+        this.storage.nand.availableSize,
+        len,
+        "Raw NAND"
+      );
     }
 
     if (type === "nor") {
-      return { storage: XFLASH_STORAGE.NOR, partType: XFLASH_PARTITIONS.EMMC_USER, capacity: this.storage.nor.availableSize, length: len ? Math.min(len, this.storage.nor.availableSize) : this.storage.nor.availableSize };
+      if (this.storage.nor?.supportsRawRead !== true) {
+        throw new Error("Raw NOR reads are disabled until READ_DATA partition semantics are verified.");
+      }
+      return resolveStorageRange(
+        XFLASH_STORAGE.NOR,
+        XFLASH_PARTITIONS.EMMC_USER,
+        this.storage.nor.availableSize,
+        len,
+        "Raw NOR"
+      );
     }
 
     throw new Error("Unsupported storage type: " + type);
@@ -747,9 +772,12 @@ export class MtkXFlash {
     const address = Number(options.address ?? 0);
     if (!Number.isSafeInteger(address) || address < 0) throw new Error("Invalid flash read address.");
     const requestedLength = Number(options.length);
+    if (!Number.isSafeInteger(requestedLength) || requestedLength <= 0) {
+      throw new Error("Invalid flash read length.");
+    }
     const resolved = this.resolveStorage(partition, requestedLength);
     const length = resolved.length;
-    if (!length || length !== requestedLength || address + length > resolved.capacity) {
+    if (length !== requestedLength || address > resolved.capacity - length) {
       throw new Error("Read range exceeds the selected storage area.");
     }
     if (length > 0x8000000) throw new Error("Single read is limited to 128 MiB in this browser build.");
@@ -759,18 +787,15 @@ export class MtkXFlash {
     let bytesRead = 0;
     while (remaining > 0) {
       const frame = await this.readFrame();
-      if (frame.data.byteLength === 4) {
-        const status = readU32le(frame.data);
-        if (status !== 0) throw new Error("Flash read stream failed with status 0x" + status.toString(16));
-        continue;
-      }
       if (!frame.data.byteLength) throw new Error("Empty XFlash read data packet.");
+      if (frame.data.byteLength > remaining) {
+        throw new Error("XFlash returned more data than requested.");
+      }
       chunks.push(frame.data);
       await this.acknowledge(false);
       bytesRead += frame.data.byteLength;
       remaining -= frame.data.byteLength;
       this.progress("Read " + bytesRead + " / " + length + " bytes…");
-      if (remaining < 0) throw new Error("XFlash returned more data than requested.");
     }
 
     const finalFrame = await this.readFrame();
@@ -905,6 +930,23 @@ export class MtkXFlash {
     if (!this.stage2Ready) throw new Error("DA Stage 2 is not ready.");
     if (!this.storage) throw new Error("Storage information is missing.");
   }
+}
+
+function isTransportFailure(error) {
+  const message = error instanceof Error ? error.message : String(error);
+  return /\\bUSB\\b|WebUSB|Bulk (?:IN|OUT)|device disconnected|session (?:is )?closed|session invalidated|timed?\\s*out|transfer (?:in|out) failed/i.test(message);
+}
+
+function resolveStorageRange(storage, partType, capacity, requestedLength, label) {
+  if (!Number.isSafeInteger(capacity) || capacity <= 0) {
+    throw new Error(label + " has an invalid or zero capacity.");
+  }
+  return {
+    storage,
+    partType,
+    capacity,
+    length: requestedLength ? Math.min(requestedLength, capacity) : capacity
+  };
 }
 
 function validateRegion(region, totalSize, label) {

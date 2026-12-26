@@ -453,7 +453,7 @@ export class MtkPreloader {
         requiresAuth: Boolean(targetConfig.sla || targetConfig.daa || targetConfig.sbc ||
           targetConfig.cert || targetConfig.memread || targetConfig.memwrite)
       },
-      initialized: true
+      initialized: false
     };
     this.initializing = true;
 
@@ -589,7 +589,7 @@ export class MtkPreloader {
     await this.transport.echo(u32be(prepared.data.byteLength));
     const status = await this.transport.readU16();
     if (status !== 0) throw new Error("SEND_CERT rejected with status 0x" + status.toString(16));
-    return this.uploadData(prepared.data, prepared.checksum, true);
+    return this.#transferData(prepared.data, prepared.checksum);
   }
 
   async sendDa(address, size, signatureLength, data) {

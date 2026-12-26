@@ -177,6 +177,8 @@ export class MtkXFlash {
     this.readOnly = options.readOnly !== false;
     this.onProgress = options.onProgress || (() => {});
     this.stage1Ready = false;
+    this.stage1InFlight = false;
+    this.stage2InFlight = false;
     this.stage2Ready = false;
     this.stage2Address = null;
     this.stage2Size = 0;
@@ -188,6 +190,17 @@ export class MtkXFlash {
 
   progress(message) {
     this.onProgress(message);
+  }
+
+  resetStageState() {
+    this.stage1Ready = false;
+    this.stage2Ready = false;
+    this.stage2Address = null;
+    this.stage2Size = 0;
+    this.stage2Data = null;
+    this.connectionAgent = null;
+    this.packetLength = { write: 0x10000, read: 0x100000 };
+    this.storage = null;
   }
 
   assertWriteAllowed(operation) {
@@ -315,66 +328,73 @@ export class MtkXFlash {
   }
 
   async uploadStage1(preloader, selection, options = {}) {
-    if (!preloader?.initialized || !preloader.info?.chip) {
-      throw new Error("Preloader must be initialized before DA Stage 1.");
-    }
-    this.security = preloader.info.security || null;
-    this.assertWriteAllowed("DA Stage 1 upload");
-    this.assertMemoryWriteAuthorized("DA Stage 1 upload");
-    const effectiveDaMode = preloader.info.chip.effectiveDaMode || preloader.info.chip.damode;
-    if (effectiveDaMode !== "XFLASH" && effectiveDaMode !== 5) {
-      throw new Error("This Stage 1 implementation is for XFlash DA profiles only.");
-    }
-    const entry = selection?.entry;
-    const loader = selection?.loader;
-    if (!entry || !loader?.bytes) throw new Error("A fully downloaded, parsed DA file is required.");
-    if (loader.metadata?.version === "V6") {
-      throw new Error("The selected DA is V6/XML. XML Stage 1/Stage 2 is not implemented yet; select a V5 XFlash DA.");
-    }
-    if (!entry.regions || entry.regions.length < 3) {
-      throw new Error("Selected DA entry does not contain Stage 1 and Stage 2 regions.");
-    }
-    const stage1 = entry.regions[1];
-    const stage2 = entry.regions[2];
-    const binary = asBytes(loader.bytes);
-    validateRegion(stage1, binary.byteLength, "DA Stage 1");
-    validateRegion(stage2, binary.byteLength, "DA Stage 2");
-    const stage1Data = binary.subarray(stage1.bufferOffset, stage1.bufferOffset + stage1.length);
-    const stage2Full = binary.subarray(stage2.bufferOffset, stage2.bufferOffset + stage2.length);
-    if (stage1Data.byteLength !== stage1.length || stage2Full.byteLength !== stage2.length) {
-      throw new Error("DA regions were truncated while extracting the loader.");
-    }
+    if (this.stage1InFlight) throw new Error("DA Stage 1 upload is already in progress.");
+    this.stage1InFlight = true;
+    this.resetStageState();
+    try {
+      if (!preloader?.initialized || !preloader.info?.chip) {
+        throw new Error("Preloader must be initialized before DA Stage 1.");
+      }
+      this.security = preloader.info.security || null;
+      this.assertWriteAllowed("DA Stage 1 upload");
+      this.assertMemoryWriteAuthorized("DA Stage 1 upload");
+      const effectiveDaMode = preloader.info.chip.effectiveDaMode || preloader.info.chip.damode;
+      if (effectiveDaMode !== "XFLASH" && effectiveDaMode !== 5) {
+        throw new Error("This Stage 1 implementation is for XFlash DA profiles only.");
+      }
+      const entry = selection?.entry;
+      const loader = selection?.loader;
+      if (!entry || !loader?.bytes) throw new Error("A fully downloaded, parsed DA file is required.");
+      if (loader.metadata?.version === "V6") {
+        throw new Error("The selected DA is V6/XML. XML Stage 1/Stage 2 is not implemented yet; select a V5 XFlash DA.");
+      }
+      if (!entry.regions || entry.regions.length < 3) {
+        throw new Error("Selected DA entry does not contain Stage 1 and Stage 2 regions.");
+      }
+      const stage1 = entry.regions[1];
+      const stage2 = entry.regions[2];
+      const binary = asBytes(loader.bytes);
+      validateRegion(stage1, binary.byteLength, "DA Stage 1");
+      validateRegion(stage2, binary.byteLength, "DA Stage 2");
+      const stage1Data = binary.subarray(stage1.bufferOffset, stage1.bufferOffset + stage1.length);
+      const stage2Full = binary.subarray(stage2.bufferOffset, stage2.bufferOffset + stage2.length);
+      if (stage1Data.byteLength !== stage1.length || stage2Full.byteLength !== stage2.length) {
+        throw new Error("DA regions were truncated while extracting the loader.");
+      }
 
-    this.progress("Sending XFlash DA Stage 1…");
-    await preloader.sendDa(stage1.startAddress, stage1.length, stage1.signatureLength, stage1Data);
-    this.progress("Jumping to XFlash DA Stage 1…");
-    await preloader.jumpDa(stage1.startAddress);
-    const syncByte = await this.transport.readExact(1);
-    if (syncByte[0] !== 0xc0) {
-      throw new Error("DA Stage 1 sync byte mismatch: 0x" + syncByte[0].toString(16));
-    }
-    this.progress("Synchronizing XFlash protocol…");
-    await this.sync();
-    await this.setupEnvironment(options);
-    await this.setupHardware();
-    const signal = await this.readData();
-    if (signal.byteLength !== 4 || readU32le(signal) !== XFLASH_COMMANDS.SYNC_SIGNAL) {
-      throw new Error("XFlash Stage 1 did not return the expected SYNC_SIGNAL.");
-    }
+      this.progress("Sending XFlash DA Stage 1…");
+      await preloader.sendDa(stage1.startAddress, stage1.length, stage1.signatureLength, stage1Data);
+      this.progress("Jumping to XFlash DA Stage 1…");
+      await preloader.jumpDa(stage1.startAddress);
+      const syncByte = await this.transport.readExact(1);
+      if (syncByte[0] !== 0xc0) {
+        throw new Error("DA Stage 1 sync byte mismatch: 0x" + syncByte[0].toString(16));
+      }
+      this.progress("Synchronizing XFlash protocol…");
+      await this.sync();
+      await this.setupEnvironment(options);
+      await this.setupHardware();
+      const signal = await this.readData();
+      if (signal.byteLength !== 4 || readU32le(signal) !== XFLASH_COMMANDS.SYNC_SIGNAL) {
+        throw new Error("XFlash Stage 1 did not return the expected SYNC_SIGNAL.");
+      }
 
-    const signatureLength = stage2.signatureLength || 0;
-    if (signatureLength > stage2Full.byteLength) throw new Error("Stage 2 signature length exceeds region size.");
-    this.stage2Data = stage2Full.subarray(0, stage2Full.byteLength - signatureLength);
-    this.stage2Address = stage2.startAddress;
-    this.stage2Size = this.stage2Data.byteLength;
-    this.stage1Ready = true;
-    this.progress("XFlash Stage 1 is ready.");
-    return {
-      stage1Address: stage1.startAddress,
-      stage1Size: stage1Data.byteLength,
-      stage2Address: this.stage2Address,
-      stage2Size: this.stage2Size
-    };
+      const signatureLength = stage2.signatureLength || 0;
+      if (signatureLength > stage2Full.byteLength) throw new Error("Stage 2 signature length exceeds region size.");
+      this.stage2Data = stage2Full.subarray(0, stage2Full.byteLength - signatureLength);
+      this.stage2Address = stage2.startAddress;
+      this.stage2Size = this.stage2Data.byteLength;
+      this.stage1Ready = true;
+      this.progress("XFlash Stage 1 is ready.");
+      return {
+        stage1Address: stage1.startAddress,
+        stage1Size: stage1Data.byteLength,
+        stage2Address: this.stage2Address,
+        stage2Size: this.stage2Size
+      };
+    } finally {
+      this.stage1InFlight = false;
+    }
   }
 
   async sendEmi(emiData) {
@@ -411,77 +431,90 @@ export class MtkXFlash {
   }
 
   async bootStage2(options = {}) {
-    this.assertWriteAllowed("DA Stage 2 execution");
+    if (this.stage2InFlight) throw new Error("DA Stage 2 initialization is already in progress.");
+    this.stage2InFlight = true;
     this.stage2Ready = false;
     this.storage = null;
+    this.connectionAgent = null;
     this.packetLength = { write: 0x10000, read: 0x100000 };
-    this.assertMemoryWriteAuthorized("DA Stage 2 execution");
-    if (!this.stage1Ready || !this.stage2Data) throw new Error("Upload DA Stage 1 before Stage 2.");
-    await this.sendDeviceControl(XFLASH_COMMANDS.SET_RESET_KEY, u32le(0x68));
-    await this.sendDeviceControl(XFLASH_COMMANDS.SET_CHECKSUM_LEVEL, u32le(0));
-    const agentBytes = await this.sendDeviceControl(XFLASH_COMMANDS.GET_CONNECTION_AGENT);
-    const agentStatus = await this.readStatus();
-    if (agentStatus !== 0) {
-      throw new Error("GET_CONNECTION_AGENT failed with status 0x" + agentStatus.toString(16));
-    }
-    this.connectionAgent = ascii(agentBytes).toLowerCase();
-    if (!["brom", "preloader"].includes(this.connectionAgent)) {
-      throw new Error("Unknown MTK connection agent: " + (this.connectionAgent || "empty"));
-    }
+    try {
+      this.assertWriteAllowed("DA Stage 2 execution");
+      this.assertMemoryWriteAuthorized("DA Stage 2 execution");
+      if (!this.stage1Ready || !this.stage2Data) throw new Error("Upload DA Stage 1 before Stage 2.");
+      await this.sendDeviceControl(XFLASH_COMMANDS.SET_RESET_KEY, u32le(0x68));
+      await this.sendDeviceControl(XFLASH_COMMANDS.SET_CHECKSUM_LEVEL, u32le(0));
+      const agentBytes = await this.sendDeviceControl(XFLASH_COMMANDS.GET_CONNECTION_AGENT);
+      const agentStatus = await this.readStatus();
+      if (agentStatus !== 0) {
+        throw new Error("GET_CONNECTION_AGENT failed with status 0x" + agentStatus.toString(16));
+      }
+      this.connectionAgent = ascii(agentBytes).toLowerCase();
+      if (!["brom", "preloader"].includes(this.connectionAgent)) {
+        throw new Error("Unknown MTK connection agent: " + (this.connectionAgent || "empty"));
+      }
 
-    if (this.connectionAgent === "brom") {
-      let emiData = options.emiData || null;
-      if (!emiData && typeof options.resolveEmi === "function") {
-        this.progress("Reading eMMC CID and searching the online GitHub Preloader catalog…");
-        const emmc = await this.getEmmcInfo();
-        if (!emmc?.cid || emmc.cid.byteLength < 8) {
-          throw new Error("Could not read eMMC CID for automatic GitHub Preloader matching.");
+      if (this.connectionAgent === "brom") {
+        let emiData = options.emiData || null;
+        if (!emiData && typeof options.resolveEmi === "function") {
+          this.progress("Reading eMMC CID and searching the online GitHub Preloader catalog…");
+          const emmc = await this.getEmmcInfo();
+          if (!emmc?.cid || emmc.cid.byteLength < 8) {
+            throw new Error("Could not read eMMC CID for automatic GitHub Preloader matching.");
+          }
+          const resolved = await options.resolveEmi({ cid: emmc.cid, emmc });
+          emiData = resolved?.data || null;
+          if (emiData) {
+            this.progress("GitHub Preloader matched: " + (resolved.name || "unknown") +
+              " (EMI v" + (resolved.version ?? "?") + ", " + (resolved.matchedBy || "CID") + ").");
+          }
         }
-        const resolved = await options.resolveEmi({ cid: emmc.cid, emmc });
-        emiData = resolved?.data || null;
-        if (emiData) {
-          this.progress("GitHub Preloader matched: " + (resolved.name || "unknown") +
-            " (EMI v" + (resolved.version ?? "?") + ", " + (resolved.matchedBy || "CID") + ").");
+        if (!emiData) {
+          throw new Error("No safe GitHub Preloader/EMI match was found. No local firmware folder is required; check the log for the online catalog search result.");
         }
+        this.progress("Initializing external DRAM with automatically matched EMI…");
+        await this.sendEmi(emiData);
       }
-      if (!emiData) {
-        throw new Error("No safe GitHub Preloader/EMI match was found. No local firmware folder is required; check the log for the online catalog search result.");
-      }
-      this.progress("Initializing external DRAM with automatically matched EMI…");
-      await this.sendEmi(emiData);
-    }
 
-    this.progress("Booting XFlash DA Stage 2…");
-    await this.bootTo(this.stage2Address, this.stage2Data);
-    this.progress("DA Stage 2 booted. Querying storage devices…");
-    const storage = await this.getStorageInfo();
-    const packetLength = await this.getPacketLength();
-    this.storage = storage;
-    this.packetLength = packetLength;
-    this.stage2Ready = true;
-    if (["emmc", "ufs"].includes(this.storage.flashType)) {
-      try {
-        const blockSize = this.storage.flashType === "ufs"
-          ? (this.storage.ufs.blockSize || 512)
-          : (this.storage.emmc.blockSize || 512);
-        this.storage.gpt = await readGpt(
-          range => this.readFlash(range),
-          { blockSize, partition: "user" }
-        );
-        this.progress("GPT loaded: " + this.storage.gpt.partitions.length + " partitions.");
-      } catch (error) {
-        this.storage.gpt = null;
-        this.storage.gptError = error.message;
-        this.progress("GPT unavailable: " + error.message);
+      this.progress("Booting XFlash DA Stage 2…");
+      await this.bootTo(this.stage2Address, this.stage2Data);
+      this.progress("DA Stage 2 booted. Querying storage devices…");
+      const storage = await this.getStorageInfo();
+      const packetLength = await this.getPacketLength();
+      this.storage = storage;
+      this.packetLength = packetLength;
+      this.stage2Ready = true;
+      if (["emmc", "ufs"].includes(this.storage.flashType)) {
+        try {
+          const blockSize = this.storage.flashType === "ufs"
+            ? (this.storage.ufs.blockSize || 512)
+            : (this.storage.emmc.blockSize || 512);
+          this.storage.gpt = await readGpt(
+            range => this.readFlash(range),
+            { blockSize, partition: "user" }
+          );
+          this.progress("GPT loaded: " + this.storage.gpt.partitions.length + " partitions.");
+        } catch (error) {
+          this.storage.gpt = null;
+          this.storage.gptError = error.message;
+          this.progress("GPT unavailable: " + error.message);
+        }
       }
+      return {
+        connectionAgent: this.connectionAgent,
+        stage2Address: this.stage2Address,
+        stage2Size: this.stage2Size,
+        storage: this.storage,
+        packetLength: this.packetLength
+      };
+    } catch (error) {
+      this.stage2Ready = false;
+      this.storage = null;
+      this.connectionAgent = null;
+      this.packetLength = { write: 0x10000, read: 0x100000 };
+      throw error;
+    } finally {
+      this.stage2InFlight = false;
     }
-    return {
-      connectionAgent: this.connectionAgent,
-      stage2Address: this.stage2Address,
-      stage2Size: this.stage2Size,
-      storage: this.storage,
-      packetLength: this.packetLength
-    };
   }
 
   async getDeviceControlData(command, label) {

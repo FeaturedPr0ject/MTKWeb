@@ -85,33 +85,39 @@ export class MtkUsbTransport {
     this.claimed = false;
   }
 
-  async #transfer(kind, operation) {
-    return this.#serializeTransfer(async () => {
-      let timeoutId;
-      let timedOut = false;
-      const timeout = new Promise((_, reject) => {
-        timeoutId = setTimeout(() => {
-          timedOut = true;
-          reject(new Error("USB " + kind + " timed out after " + this.transferTimeoutMs + " ms; session invalidated. Reconnect the device."));
-        }, this.transferTimeoutMs);
-      });
-      const disconnected = this.closeSignal.then(() => {
-        throw new Error(this.faultReason || "USB session closed during " + kind + ".");
-      });
-      try {
-        return await Promise.race([operation(), timeout, disconnected]);
-      } catch (error) {
-        const reason = timedOut
-          ? error.message
-          : !this.device.opened
-            ? "USB device disconnected during " + kind + "; session invalidated."
-            : error.message || "USB " + kind + " failed; session invalidated.";
-        await this.#invalidate(reason);
-        throw new Error(reason);
-      } finally {
-        clearTimeout(timeoutId);
-      }
+  async #awaitTransfer(kind, operation) {
+    let timeoutId;
+    let timedOut = false;
+    const pendingTransfer = Promise.resolve().then(operation);
+    pendingTransfer.catch(() => {});
+    const timeout = new Promise((_, reject) => {
+      timeoutId = setTimeout(() => {
+        timedOut = true;
+        reject(new Error("USB " + kind + " timed out after " + this.transferTimeoutMs + " ms; session invalidated. Reconnect the device."));
+      }, this.transferTimeoutMs);
     });
+    const disconnected = this.closeSignal.then(() => {
+      throw new Error(this.faultReason || "USB session closed during " + kind + ".");
+    });
+    try {
+      const result = await Promise.race([pendingTransfer, timeout, disconnected]);
+      this.ensureOpen();
+      return result;
+    } catch (error) {
+      const reason = timedOut
+        ? error.message
+        : !this.device.opened
+          ? "USB device disconnected during " + kind + "; session invalidated."
+          : error.message || "USB " + kind + " failed; session invalidated.";
+      await this.#invalidate(reason);
+      throw new Error(reason);
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+
+  async #transfer(kind, operation) {
+    return this.#serializeTransfer(() => this.#awaitTransfer(kind, operation));
   }
 
   async write(data) {
@@ -153,35 +159,9 @@ export class MtkUsbTransport {
       while (offset < length) {
         this.ensureOpen();
         const requested = Math.min(this.maxReadSize, length - offset);
-        let result;
-        let timeoutId;
-        let timedOut = false;
-        const timeout = new Promise((_, reject) => {
-          timeoutId = setTimeout(() => {
-            timedOut = true;
-            reject(new Error("USB read timed out after " + this.transferTimeoutMs + " ms; session invalidated. Reconnect the device."));
-          }, this.transferTimeoutMs);
-        });
-        const disconnected = this.closeSignal.then(() => {
-          throw new Error(this.faultReason || "USB session closed during read.");
-        });
-        try {
-          result = await Promise.race([
-            this.device.transferIn(this.inputEndpoint, requested),
-            timeout,
-            disconnected
-          ]);
-        } catch (error) {
-          const reason = timedOut
-            ? error.message
-            : !this.device.opened
-              ? "USB device disconnected during read; session invalidated."
-              : error.message || "USB read failed; session invalidated.";
-          await this.#invalidate(reason);
-          throw new Error(reason);
-        } finally {
-          clearTimeout(timeoutId);
-        }
+        const result = await this.#awaitTransfer("read", () =>
+          this.device.transferIn(this.inputEndpoint, requested)
+        );
 
         if (!result || result.status !== "ok" || !result.data) {
           const reason = "USB read failed: " + (result?.status || "no data") + "; session invalidated.";

@@ -537,6 +537,7 @@ async function initializeReadOnly(device) {
         if (!managerView.hidden) renderManager(currentView);
       }
     });
+    if (activeSession?.protocol === protocol) activeSession.preloader = preloader;
 
     const initialized = await preloader.initialize({
       skipWatchdog: true,
@@ -571,6 +572,9 @@ async function initializeReadOnly(device) {
       ? "Chip database filename match: Loader/payload/" + payloadFilename + " (HW Code " + formatHex(chip.hwCode, 4) + ")."
       : "No chip-specific payload filename is registered for HW Code " + formatHex(chip.hwCode, 4) + ".");
     payloadLookup = await checkPayloadFile(chip);
+    if (activeDevice !== device || !device.opened) {
+      throw new Error("USB device disconnected during initialization.");
+    }
     addLog(payloadLookup.status === "found"
       ? "Payload candidate file exists in repository (HTTP HEAD): " + payloadLookup.filename + "."
       : payloadLookup.status === "missing"

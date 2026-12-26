@@ -59,7 +59,7 @@ test("parses modern DA metadata and EntryRegion fields", () => {
 });
 
 test("parses old loader format and keeps legacy field offsets", () => {
-  const result = parseDaFile(makeDa({ oldLdr: true }), "old-da.bin");
+  const result = parseDaFile(makeDa({ oldLdr: true, count: 2 }), "old-da.bin");
   assert.equal(result.oldLdr, true);
   assert.equal(result.format, "legacy");
   assert.equal(result.entries[0].swVersion, 0);
@@ -117,4 +117,20 @@ test("selects a DA entry using HW, SubCode and version bounds", () => {
   });
   assert.equal(selected.hwCode, 0x6762);
   assert.equal(selected.hwVersion, 2);
+});
+
+
+test("does not misidentify a single modern entry from marker-like trailing bytes", () => {
+  const bytes = makeDa({ count: 1 });
+  bytes[0x6c + 0xd8] = 0xda;
+  bytes[0x6c + 0xd8 + 1] = 0xda;
+  const result = parseDaLoader(bytes, "single-modern-entry.bin");
+  assert.equal(result.oldLdr, false);
+  assert.equal(result.stride, 0xdc);
+});
+
+test("recognizes the legacy marker when a second entry is present", () => {
+  const result = parseDaLoader(makeDa({ oldLdr: true, count: 2 }), "two-entry-old-da.bin");
+  assert.equal(result.oldLdr, true);
+  assert.equal(result.stride, 0xd8);
 });

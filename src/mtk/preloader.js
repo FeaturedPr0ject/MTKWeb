@@ -65,6 +65,7 @@ export class MtkPreloader {
     this.transport = transport;
     this.options = options;
     this.initialized = false;
+    this.initializing = false;
     this.info = null;
     this.readOnly = options.readOnly !== false;
   }
@@ -77,7 +78,7 @@ export class MtkPreloader {
 
   assertTargetWriteAllowed(operation) {
     this.assertWriteAllowed(operation);
-    if (!this.initialized || this.info?.security?.configurationKnown !== true) {
+    if ((!this.initialized && !this.initializing) || this.info?.security?.configurationKnown !== true) {
       throw new Error(operation + " blocked: target security configuration is unknown.");
     }
     const security = this.info.security;
@@ -116,17 +117,17 @@ export class MtkPreloader {
       const view = new DataView(response.buffer, response.byteOffset, response.byteLength);
       const raw = view.getUint32(0, false);
       const status = view.getUint16(4, false);
-      if (status > 0xff) throw new Error("GET_TARGET_CONFIG status 0x" + status.toString(16));
+      if (status !== 0) throw new Error("GET_TARGET_CONFIG status 0x" + status.toString(16));
       return { available: true, ...targetFlags(raw), status };
     } catch (error) {
       return {
         available: false,
-        sbc: false,
-        sla: false,
-        daa: false,
-        cert: false,
-        memread: false,
-        memwrite: false,
+        sbc: null,
+        sla: null,
+        daa: null,
+        cert: null,
+        memread: null,
+        memwrite: null,
         error: error.message
       };
     }
@@ -345,6 +346,9 @@ export class MtkPreloader {
   }
 
   async initialize(options = {}) {
+    this.initialized = false;
+    this.initializing = false;
+    this.info = null;
     const skipWatchdog = this.readOnly || (options.skipWatchdog ?? this.options.skipWatchdog ?? false);
     const readSocId = options.readSocId ?? this.options.readSocId ?? false;
     const readMeid = options.readMeid ?? this.options.readMeid ?? false;
@@ -451,8 +455,9 @@ export class MtkPreloader {
       },
       initialized: true
     };
-    this.initialized = true;
+    this.initializing = true;
 
+    try {
     if (!skipWatchdog && chip.supported && !chip.has64bit) {
       try {
         await this.disableWatchdogTimer(chip);
@@ -478,7 +483,12 @@ export class MtkPreloader {
       await this.sendRootCert(options.certData);
       this.info.security.certificateAccepted = true;
     }
+    } finally {
+      this.initializing = false;
+    }
 
+    this.initialized = true;
+    this.info.initialized = true;
     this.progress("Preloader initialization completed.");
     return this.info;
   }
@@ -541,7 +551,7 @@ export class MtkPreloader {
       throw new Error("Upload checksum mismatch: device=0x" + checksum.toString(16) +
         ", host=0x" + expectedChecksum.toString(16));
     }
-    if (status > 0xff) throw new Error("Upload failed with status 0x" + status.toString(16));
+    if (status !== 0) throw new Error("Upload failed with status 0x" + status.toString(16));
     return { checksum, status, bytesSent: bytes.length };
   }
 
@@ -568,7 +578,7 @@ export class MtkPreloader {
         ", expected " + prepared.data.byteLength + ".");
     }
     const status = await this.transport.readU16();
-    if (status > 0xff) throw new Error("SEND_AUTH rejected with status 0x" + status.toString(16));
+    if (status !== 0) throw new Error("SEND_AUTH rejected with status 0x" + status.toString(16));
     return this.#transferData(prepared.data, prepared.checksum);
   }
 
@@ -578,7 +588,7 @@ export class MtkPreloader {
     await this.transport.echo(new Uint8Array([0xe0]));
     await this.transport.echo(u32be(prepared.data.byteLength));
     const status = await this.transport.readU16();
-    if (status > 0xff) throw new Error("SEND_CERT rejected with status 0x" + status.toString(16));
+    if (status !== 0) throw new Error("SEND_CERT rejected with status 0x" + status.toString(16));
     return this.uploadData(prepared.data, prepared.checksum, true);
   }
 
@@ -595,7 +605,7 @@ export class MtkPreloader {
     if (status === 0x1d0d) {
       throw new Error("The boot ROM requested SLA authentication; DA transfer has stopped.");
     }
-    if (status > 0xff) throw new Error("SEND_DA rejected with status 0x" + status.toString(16));
+    if (status !== 0) throw new Error("SEND_DA rejected with status 0x" + status.toString(16));
     return this.uploadData(prepared.data, prepared.checksum);
   }
 

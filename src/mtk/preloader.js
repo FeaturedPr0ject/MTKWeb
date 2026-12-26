@@ -112,7 +112,8 @@ export class MtkPreloader {
     this.options.onProgress?.(message);
   }
 
-  async getTargetConfig() {
+  async getTargetConfig(transactionHeld = false) {
+    if (!transactionHeld) return this.transport.runExclusive(() => this.getTargetConfig(true));
     try {
       const response = await this.transport.command(CMD.GET_TARGET_CONFIG, 6);
       const view = new DataView(response.buffer, response.byteOffset, response.byteLength);
@@ -134,20 +135,23 @@ export class MtkPreloader {
     }
   }
 
-  async getBootloaderVersion() {
+  async getBootloaderVersion(transactionHeld = false) {
+    if (!transactionHeld) return this.transport.runExclusive(() => this.getBootloaderVersion(true));
     await this.transport.write(new Uint8Array([CMD.GET_BL_VER]));
     const response = await this.transport.readExact(1);
     const value = response[0];
     return { value, isBrom: value === CMD.GET_BL_VER };
   }
 
-  async getBromVersion() {
+  async getBromVersion(transactionHeld = false) {
+    if (!transactionHeld) return this.transport.runExclusive(() => this.getBromVersion(true));
     await this.transport.write(new Uint8Array([CMD.GET_VERSION]));
     const response = await this.transport.readExact(1);
     return response[0];
   }
 
-  async getHardwareVersions() {
+  async getHardwareVersions(transactionHeld = false) {
+    if (!transactionHeld) return this.transport.runExclusive(() => this.getHardwareVersions(true));
     const response = await this.transport.command(CMD.GET_HW_SW_VER, 8);
     const view = new DataView(response.buffer, response.byteOffset, response.byteLength);
     return {
@@ -158,7 +162,8 @@ export class MtkPreloader {
     };
   }
 
-  async getPreloaderCapabilities() {
+  async getPreloaderCapabilities(transactionHeld = false) {
+    if (!transactionHeld) return this.transport.runExclusive(() => this.getPreloaderCapabilities(true));
     try {
       const response = await this.transport.command(CMD.GET_PL_CAP, 8);
       const view = new DataView(response.buffer, response.byteOffset, response.byteLength);
@@ -175,14 +180,16 @@ export class MtkPreloader {
     }
   }
 
-  async readA2(address, count = 1) {
+  async readA2(address, count = 1, transactionHeld = false) {
+    if (!transactionHeld) return this.transport.runExclusive(() => this.readA2(address, count, true));
     await this.transport.echo(new Uint8Array([CMD.READ16_A2]));
     await this.transport.echo(u32be(address));
     await this.transport.echo(u32be(count));
     return this.transport.readU16();
   }
 
-  async readRegisters(address, count = 1, width = 32) {
+  async readRegisters(address, count = 1, width = 32, transactionHeld = false) {
+    if (!transactionHeld) return this.transport.runExclusive(() => this.readRegisters(address, count, width, true));
     if (!Number.isInteger(count) || count < 1 || count > 0x1000) {
       throw new Error("Register read count is out of range.");
     }
@@ -202,7 +209,8 @@ export class MtkPreloader {
     );
   }
 
-  async writeRegisters(address, values, width = 32) {
+  async writeRegisters(address, values, width = 32, transactionHeld = false) {
+    if (!transactionHeld) return this.transport.runExclusive(() => this.writeRegisters(address, values, width, true));
     this.assertTargetWriteAllowed("Register writes");
     const list = Array.isArray(values) ? values : [values];
     if (!list.length || list.length > 0x1000) throw new Error("Register write count is out of range.");
@@ -220,23 +228,24 @@ export class MtkPreloader {
     return true;
   }
 
-  async read16(address, count = 1) {
-    return this.readRegisters(address, count, 16);
+  async read16(address, count = 1, transactionHeld = false) {
+    return this.readRegisters(address, count, 16, transactionHeld);
   }
 
-  async read32(address, count = 1) {
-    return this.readRegisters(address, count, 32);
+  async read32(address, count = 1, transactionHeld = false) {
+    return this.readRegisters(address, count, 32, transactionHeld);
   }
 
-  async write16(address, values) {
-    return this.writeRegisters(address, values, 16);
+  async write16(address, values, transactionHeld = false) {
+    return this.writeRegisters(address, values, 16, transactionHeld);
   }
 
-  async write32(address, values) {
-    return this.writeRegisters(address, values, 32);
+  async write32(address, values, transactionHeld = false) {
+    return this.writeRegisters(address, values, 32, transactionHeld);
   }
 
-  async disableWatchdogTimer(chip) {
+  async disableWatchdogTimer(chip, transactionHeld = false) {
+    if (!transactionHeld) return this.transport.runExclusive(() => this.disableWatchdogTimer(chip, true));
     this.assertTargetWriteAllowed("Watchdog register writes");
     if (!chip?.supported || chip.has64bit) return false;
     const hwCode = chip.hwCode;
@@ -279,7 +288,7 @@ export class MtkPreloader {
   }
 
   async getDeviceId(command) {
-    const boot = await this.getBootloaderVersion();
+    const boot = await this.getBootloaderVersion(true);
     await this.transport.write(new Uint8Array([command]));
     const echo = await this.transport.readExact(1);
     if (echo[0] !== command) throw new Error("ID command echo mismatch.");
@@ -334,15 +343,15 @@ export class MtkPreloader {
     await this.write16(RTC + 0x10, 0);
     await this.write16(RTC + 0x08, 0);
     await this.write16(RTC + 0x0c, 0);
-    await this.write16(RTC + 0x74, 1);
+    await this.write16(RTC + 0x74, 1, true);
     await this.write16(RTC + 0x50, 0xa357);
     await this.write16(RTC + 0x54, 0x67d2);
     await this.write16(RTC + 0x74, 1);
-    await this.write16(RTC + 0x68, 0x586a);
+    await this.write16(RTC + 0x68, 0x586a, true);
     await this.write16(RTC + 0x74, 1);
-    await this.write16(RTC + 0x68, 0x9136);
+    await this.write16(RTC + 0x68, 0x9136, true);
     await this.write16(RTC + 0x74, 1);
-    await this.write16(RTC, 0x430e);
+    await this.write16(RTC, 0x430e, true);
     await this.write16(RTC + 0x74, 1);
   }
 
@@ -390,8 +399,8 @@ export class MtkPreloader {
     if (!hwCode || hwCode === 0xffff) {
       this.progress("Trying alternate IoT chip identification…");
       try {
-        hwVersion = await this.readA2(0x80000000);
-        hwCode = await this.readA2(0x80000008);
+        hwVersion = await this.readA2(0x80000000, 1, true);
+        hwCode = await this.readA2(0x80000008, 1, true);
         isIot = true;
       } catch (error) {
         throw new Error("GET_HW_CODE and IoT register identification failed: " +
@@ -408,17 +417,17 @@ export class MtkPreloader {
 
     this.progress("Initializing chipset profile…");
     this.progress("Reading target security configuration…");
-    const targetConfig = await this.getTargetConfig();
+    const targetConfig = await this.getTargetConfig(true);
     this.progress("Reading bootloader, BROM and Preloader capabilities…");
     const bootloader = await this.getBootloaderVersion();
-    const bromVersion = await this.getBromVersion();
-    const preloaderCapabilities = await this.getPreloaderCapabilities();
+    const bromVersion = await this.getBromVersion(true);
+    const preloaderCapabilities = await this.getPreloaderCapabilities(true);
 
     let versions = { hwSubCode: 0, hwVersion, swVersion: 0, reserved: 0 };
     if (!isIot && hwCode !== 0x6261) {
       this.progress("Reading hardware subcode and software version…");
       try {
-        versions = await this.getHardwareVersions();
+        versions = await this.getHardwareVersions(true);
       } catch (error) {
         versions.error = error.message;
       }
@@ -478,7 +487,7 @@ export class MtkPreloader {
     try {
     if (!skipWatchdog && chip.supported && !chip.has64bit) {
       try {
-        await this.disableWatchdogTimer(chip);
+        await this.disableWatchdogTimer(chip, true);
       } catch (error) {
         chip.watchdogInitError = error.message;
       }
@@ -493,12 +502,12 @@ export class MtkPreloader {
 
     if (this.info.isBrom && this.info.security.daa && options.authData) {
       this.progress("Sending user-provided DA authorization data…");
-      await this.sendAuth(options.authData);
+      await this.sendAuth(options.authData, true);
       this.info.security.daaAuthenticated = true;
     }
     if (this.info.isBrom && this.info.security.certificateRequired && options.certData) {
       this.progress("Sending user-provided root certificate…");
-      await this.sendRootCert(options.certData);
+      await this.sendRootCert(options.certData, true);
       this.info.security.certificateAccepted = true;
     }
     } finally {
@@ -522,10 +531,10 @@ export class MtkPreloader {
     if (enabled) usbdl |= 1;
     usbdl &= ~2;
     const misc = chip.misc_lock;
-    await this.write32(misc, 0xad98);
-    await this.write32(misc + 8, 1);
-    await this.write32(misc, 0);
-    await this.write32(misc - 0x20, usbdl >>> 0);
+    await this.write32(misc, 0xad98, true);
+    await this.write32(misc + 8, 1, true);
+    await this.write32(misc, 0, true);
+    await this.write32(misc - 0x20, usbdl >>> 0, true);
     return { address: misc - 0x20, value: usbdl >>> 0 };
   }
 
@@ -585,7 +594,8 @@ export class MtkPreloader {
     return { data: output, checksum: checksum16Xor(output) };
   }
 
-  async sendAuth(authData) {
+  async sendAuth(authData, transactionHeld = false) {
+    if (!transactionHeld) return this.transport.runExclusive(() => this.sendAuth(authData, true));
     this.assertAuthorizationUploadAllowed("DAA");
     this.info.security.daaAuthenticated = false;
     try {
@@ -608,7 +618,8 @@ export class MtkPreloader {
     }
   }
 
-  async sendRootCert(certData) {
+  async sendRootCert(certData, transactionHeld = false) {
+    if (!transactionHeld) return this.transport.runExclusive(() => this.sendRootCert(certData, true));
     this.assertAuthorizationUploadAllowed("CERT");
     this.info.security.certificateAccepted = false;
     try {
@@ -626,7 +637,8 @@ export class MtkPreloader {
     }
   }
 
-  async sendDa(address, size, signatureLength, data) {
+  async sendDa(address, size, signatureLength, data, transactionHeld = false) {
+    if (!transactionHeld) return this.transport.runExclusive(() => this.sendDa(address, size, signatureLength, data, true));
     this.assertTargetWriteAllowed("DA transfer");
     if (!Number.isInteger(address) || address < 0 || address > 0xffffffff) throw new Error("Invalid DA load address.");
     if (!Number.isInteger(size) || size <= 0) throw new Error("Invalid DA image size.");
@@ -643,7 +655,8 @@ export class MtkPreloader {
     return this.uploadData(prepared.data, prepared.checksum);
   }
 
-  async jumpDa(address) {
+  async jumpDa(address, transactionHeld = false) {
+    if (!transactionHeld) return this.transport.runExclusive(() => this.jumpDa(address, true));
     this.assertTargetWriteAllowed("DA execution");
     await this.transport.echo(new Uint8Array([CMD.JUMP_DA]));
     await this.transport.write(u32be(address));

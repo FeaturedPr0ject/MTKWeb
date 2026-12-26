@@ -2,6 +2,7 @@ import { validateModulePermissions } from "./module-permissions.js";
 
 const MODULE_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{1,63}$/;
 const VERSION_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+const INTEGRITY_PATTERN = /^sha256:[a-f0-9]{64}$/;
 const ALLOWED_FIELDS = new Set([
   "id",
   "name",
@@ -10,7 +11,8 @@ const ALLOWED_FIELDS = new Set([
   "entry",
   "permissions",
   "apiVersion",
-  "description"
+  "description",
+  "integrity"
 ]);
 
 function manifestError(message, code = "MODULE_MANIFEST_INVALID") {
@@ -69,6 +71,10 @@ export function validateModuleManifest(input) {
       (typeof input.description !== "string" || input.description.length > 500)) {
     throw manifestError("Module description must be a string of at most 500 characters.");
   }
+  if (typeof input.integrity !== "undefined" &&
+      (typeof input.integrity !== "string" || !INTEGRITY_PATTERN.test(input.integrity))) {
+    throw manifestError("Module integrity must use sha256 followed by 64 lowercase hexadecimal characters.");
+  }
 
   return Object.freeze({
     id,
@@ -78,6 +84,7 @@ export function validateModuleManifest(input) {
     entry: validateEntry(entry),
     permissions: validateModulePermissions(input.permissions ?? []),
     apiVersion: input.apiVersion ?? 1,
-    ...(typeof input.description === "string" ? { description: input.description } : {})
+    ...(typeof input.description === "string" ? { description: input.description } : {}),
+    ...(typeof input.integrity === "string" ? { integrity: input.integrity } : {})
   });
 }

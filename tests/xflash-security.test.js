@@ -79,3 +79,22 @@ test("XFlash flash writes remain blocked when memory-write authorization is requ
   );
   assert.equal(transport.calls.length, 0);
 });
+
+
+test("XFlash inherits the verified security context from the Preloader before DA upload", async () => {
+  const transport = createTransport();
+  const flash = new MtkXFlash(transport);
+  const preloader = {
+    initialized: true,
+    info: {
+      chip: {},
+      security: { configurationKnown: true, sbc: true }
+    }
+  };
+
+  await assert.rejects(
+    () => flash.uploadStage1(preloader, {}),
+    /blocked by target security: SBC/
+  );
+  assert.equal(transport.calls.length, 0);
+});

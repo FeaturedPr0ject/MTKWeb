@@ -173,6 +173,7 @@ export class MtkXFlash {
   constructor(transport, options = {}) {
     this.transport = transport;
     this.chip = options.chip || {};
+    this.security = options.security || options.preloader?.info?.security || this.chip.security || null;
     this.onProgress = options.onProgress || (() => {});
     this.stage1Ready = false;
     this.stage2Ready = false;
@@ -307,6 +308,9 @@ export class MtkXFlash {
   }
 
   async uploadStage1(preloader, selection, options = {}) {
+    if (!this.security && preloader?.info?.security) {
+      this.security = preloader.info.security;
+    }
     this.assertMemoryWriteAuthorized("DA Stage 1 upload");
     if (!preloader?.initialized || !preloader.info?.chip) {
       throw new Error("Preloader must be initialized before DA Stage 1.");
@@ -805,7 +809,7 @@ export class MtkXFlash {
   }
 
   assertMemoryReadAuthorized(operation = "Flash read") {
-    const security = this.chip.security;
+    const security = this.security;
     if (security?.configurationKnown !== true) {
       throw new Error(operation + " blocked: target security configuration is unknown.");
     }
@@ -816,7 +820,7 @@ export class MtkXFlash {
   }
 
   assertMemoryWriteAuthorized(operation = "Flash write") {
-    const security = this.chip.security;
+    const security = this.security;
     if (security?.configurationKnown !== true) {
       throw new Error(operation + " blocked: target security configuration is unknown.");
     }

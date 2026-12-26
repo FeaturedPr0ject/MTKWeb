@@ -75,3 +75,43 @@ test("Preloader upload chunks use the Bulk OUT packet size", async () => {
   assert.deepEqual(writes, [4, 4, 2]);
   assert.equal(result.bytesSent, 10);
 });
+
+
+test("explicit write mode still blocks register writes when security is unknown", async () => {
+  const transport = createTransport();
+  const preloader = new MtkPreloader(transport, { readOnly: false });
+  preloader.initialized = true;
+  preloader.info = { security: { configurationKnown: false } };
+
+  await assert.rejects(
+    () => preloader.writeRegisters(0x1000, [1], 32),
+    /target security configuration is unknown/
+  );
+  assert.equal(transport.calls.length, 0);
+});
+
+test("DA transfer and execution remain blocked when target protections are active", async () => {
+  const transport = createTransport();
+  const preloader = new MtkPreloader(transport, { readOnly: false });
+  preloader.initialized = true;
+  preloader.info = {
+    security: {
+      configurationKnown: true,
+      sbc: true,
+      sla: false,
+      daa: false,
+      certificateRequired: false,
+      memoryWriteAuth: false
+    }
+  };
+
+  await assert.rejects(
+    () => preloader.sendDa(0x200000, 4, 0, new Uint8Array([1, 2, 3, 4])),
+    /blocked by target security: SBC/
+  );
+  await assert.rejects(
+    () => preloader.jumpDa(0x200000),
+    /blocked by target security: SBC/
+  );
+  assert.equal(transport.calls.length, 0);
+});

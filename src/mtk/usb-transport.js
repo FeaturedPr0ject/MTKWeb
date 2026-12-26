@@ -67,7 +67,7 @@ export class MtkUsbTransport {
     this.resolveCloseSignal?.();
     if (this.device.opened && this.claimed) {
       try {
-        await this.device.releaseInterface(this.interfaceNumber);
+        Promise.resolve(this.device.releaseInterface(this.interfaceNumber)).catch(() => {});
       } catch {}
     }
     this.claimed = false;

@@ -1,4 +1,4 @@
-import { extractEmiFromPreloader } from "./xflash.js?v=20261224-04";
+import { extractEmiFromPreloader } from "./xflash.js";
 
 const UPSTREAM_API = "https://api.github.com/repos/bkerler/mtkclient/contents/mtkclient/Loader/Preloader?ref=main";
 const UPSTREAM_RAW = "https://raw.githubusercontent.com/bkerler/mtkclient/main/mtkclient/Loader/Preloader/";

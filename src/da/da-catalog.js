@@ -1,4 +1,4 @@
-import { parseDaFile } from "./da-parser.js?v=20261225-03";
+import { parseDaFile } from "./da-parser.js";
 
 export const DA_FILES = [
   "MTK_AllInOne_DA_2625.bin",

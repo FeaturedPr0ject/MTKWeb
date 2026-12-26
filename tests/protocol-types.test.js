@@ -8,10 +8,10 @@ import {
 } from "../src/mtk/protocol-types.js";
 
 test("normalizes numeric and string DA modes", () => {
-  for (const [code, label] of Object.entries(DA_MODE_CODE)) {
+  for (const [label, code] of Object.entries(DA_MODE_CODE)) {
     assert.equal(normalizeDaMode(label), label);
     assert.equal(normalizeDaMode(label.toLowerCase()), label);
-    assert.equal(normalizeDaMode(code === "LEGACY" ? 3 : code === "XFLASH" ? 5 : 6), label);
+    assert.equal(normalizeDaMode(code), label);
   }
 });
 

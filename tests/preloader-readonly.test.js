@@ -241,7 +241,7 @@ test("authorization uploads are allowed during verified initialization", async (
 
   const result = await preloader.sendAuth(new Uint8Array([1, 2]));
   assert.equal(result.bytesSent, 2);
-  assert.equal(preloader.info.security.daaAuthenticated, false);
+  assert.equal(preloader.info.security.daaAuthenticated, true);
 });
 
 test("concurrent Preloader initialization is rejected", async () => {

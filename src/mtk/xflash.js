@@ -307,6 +307,7 @@ export class MtkXFlash {
   }
 
   async uploadStage1(preloader, selection, options = {}) {
+    this.assertMemoryWriteAuthorized("DA Stage 1 upload");
     if (!preloader?.initialized || !preloader.info?.chip) {
       throw new Error("Preloader must be initialized before DA Stage 1.");
     }
@@ -378,6 +379,7 @@ export class MtkXFlash {
   }
 
   async bootTo(address, data, options = {}) {
+    this.assertMemoryWriteAuthorized("DA boot execution");
     const bytes = asBytes(data);
     await this.sendValue(XFLASH_COMMANDS.BOOT_TO);
     await this.expectStatus(0, "BOOT_TO");
@@ -395,6 +397,7 @@ export class MtkXFlash {
   }
 
   async bootStage2(options = {}) {
+    this.assertMemoryWriteAuthorized("DA Stage 2 execution");
     if (!this.stage1Ready || !this.stage2Data) throw new Error("Upload DA Stage 1 before Stage 2.");
     await this.sendDeviceControl(XFLASH_COMMANDS.SET_RESET_KEY, u32le(0x68));
     await this.sendDeviceControl(XFLASH_COMMANDS.SET_CHECKSUM_LEVEL, u32le(0));
@@ -671,6 +674,7 @@ export class MtkXFlash {
 
   async readFlash(options = {}) {
     this.requireStage2();
+    this.assertMemoryReadAuthorized("Flash read");
     const partition = options.partition || "user";
     const address = Number(options.address ?? 0);
     if (!Number.isSafeInteger(address) || address < 0) throw new Error("Invalid flash read address.");
@@ -798,6 +802,17 @@ export class MtkXFlash {
       throw new Error("Flash erase did not complete successfully. Status: 0x" + status.toString(16));
     }
     return { bytesErased: length };
+  }
+
+  assertMemoryReadAuthorized(operation = "Flash read") {
+    const security = this.chip.security;
+    if (security?.configurationKnown !== true) {
+      throw new Error(operation + " blocked: target security configuration is unknown.");
+    }
+    if (security.memoryReadAuth) {
+      throw new Error(operation + " blocked: memory-read authorization is required.");
+    }
+    return true;
   }
 
   assertMemoryWriteAuthorized(operation = "Flash write") {

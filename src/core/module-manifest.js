@@ -1,7 +1,7 @@
 import { validateModulePermissions } from "./module-permissions.js";
 
 const MODULE_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{1,63}$/;
-const VERSION_PATTERN = /^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$/;
+const VERSION_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const ALLOWED_FIELDS = new Set([
   "id",
   "name",
@@ -23,11 +23,11 @@ function validateEntry(entry) {
   if (typeof entry !== "string" || entry.length === 0 || entry.length > 240) {
     throw manifestError("Module entry must be a non-empty relative path.");
   }
-  if (entry.startsWith("/") || entry.startsWith("\\\\") || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(entry)) {
+  if (entry.startsWith("/") || entry.startsWith("\\") || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(entry)) {
     throw manifestError("Module entry must be a relative path.");
   }
 
-  const segments = entry.replaceAll("\\\\", "/").split("/");
+  const segments = entry.replaceAll("\\", "/").split("/");
   if (segments.some(segment => !segment || segment === "." || segment === "..")) {
     throw manifestError("Module entry cannot contain empty, dot, or parent path segments.");
   }
@@ -44,7 +44,7 @@ export function validateModuleManifest(input) {
 
   for (const key of Object.keys(input)) {
     if (!ALLOWED_FIELDS.has(key)) {
-      throw manifestError(`Unknown module manifest field: ${key}`);
+      throw manifestError(\`Unknown module manifest field: \${key}\`);
     }
   }
 

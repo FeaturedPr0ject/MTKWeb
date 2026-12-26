@@ -516,6 +516,7 @@ async function initializeReadOnly(device) {
   let preloader = null;
   try {
     protocol = await runBromHandshake(device);
+    activeSession = { protocol, preloader: null, initialized: null };
     addLog(
       "BROM handshake successful on interface " + protocol.interfaceNumber +
       " · Bulk IN " + formatHex(protocol.endpointIn, 2) +
@@ -586,13 +587,25 @@ async function initializeReadOnly(device) {
     } else {
       addLog("DA stage not started: an approved DA and authorized execution path are not configured.");
     }
+    if (!managerView.hidden) renderManager(currentView);
+    return true;
   } catch (error) {
     handshakeState = "Initialization failed: " + error.message;
-    activeSession = protocol ? { protocol, preloader, initialized: null, error } : null;
     addLog(handshakeState);
+    try {
+      if (protocol?.transport) await protocol.transport.close();
+    } catch {}
+    try {
+      await closeDevice(device);
+    } catch {}
+    if (activeDevice === device) activeDevice = null;
+    activeSession = null;
+    payloadLookup = null;
+    resetView();
+    handshakeState = "Initialization failed: " + error.message;
+    setState("Initialization failed", "error");
+    return false;
   }
-
-  if (!managerView.hidden) renderManager(currentView);
 }
 
 async function analyzeSelectedDa() {
@@ -755,7 +768,11 @@ connectButton.addEventListener("click", async () => {
     showManager(info);
 
     if (device.vendorId === 0x0e8d) {
-      await initializeReadOnly(device);
+      const initialized = await initializeReadOnly(device);
+      if (!initialized) {
+        showToast("MTK initialization failed. Reconnect and try again.");
+        return;
+      }
     } else {
       handshakeState = "The selected USB device is not a MediaTek device.";
       addLog(handshakeState);
@@ -806,6 +823,24 @@ managerPanel.addEventListener("keydown", event => {
 });
 
 sidebarDisconnect.addEventListener("click", disconnect);
+
+if (navigator.usb) {
+  navigator.usb.addEventListener("disconnect", event => {
+    if (event.device !== activeDevice) return;
+    const disconnectedDevice = activeDevice;
+    addLog("Physical USB disconnect detected.");
+    if (activeSession?.protocol?.transport) {
+      activeSession.protocol.transport.close().catch(() => {});
+    }
+    if (disconnectedDevice?.opened) {
+      closeDevice(disconnectedDevice).catch(() => {});
+    }
+    resetView();
+    handshakeState = "USB device disconnected.";
+    setState("Device disconnected", "error");
+    showToast("USB device disconnected.");
+  });
+}
 
 document.querySelectorAll(".nav-button").forEach(button => {
   button.addEventListener("click", () => {

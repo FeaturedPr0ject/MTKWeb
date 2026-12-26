@@ -44,7 +44,7 @@ export function validateModuleManifest(input) {
 
   for (const key of Object.keys(input)) {
     if (!ALLOWED_FIELDS.has(key)) {
-      throw manifestError(\`Unknown module manifest field: \${key}\`);
+      throw manifestError("Unknown module manifest field: " + key);
     }
   }
 

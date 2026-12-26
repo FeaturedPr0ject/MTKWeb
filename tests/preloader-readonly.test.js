@@ -226,3 +226,20 @@ test("failed optional authorization keeps Preloader uninitialized", async () => 
   assert.equal(preloader.initializing, false);
   assert.equal(preloader.info.initialized, false);
 });
+
+
+test("authorization uploads are allowed during verified initialization", async () => {
+  const transport = createTransport();
+  transport.readU32 = async () => 2;
+  transport.readU16 = async () => 0;
+  const preloader = new MtkPreloader(transport, { readOnly: false });
+  preloader.initializing = true;
+  preloader.info = {
+    chip: { hwCode: 0x2531 },
+    security: { configurationKnown: true, daa: true, daaAuthenticated: false }
+  };
+
+  const result = await preloader.sendAuth(new Uint8Array([1, 2]));
+  assert.equal(result.bytesSent, 2);
+  assert.equal(preloader.info.security.daaAuthenticated, false);
+});

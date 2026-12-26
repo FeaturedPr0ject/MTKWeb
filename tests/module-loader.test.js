@@ -29,12 +29,26 @@ class FakeWorker {
   terminate() {
     this.terminated = true;
   }
+
+  emit(type, data) {
+    for (const listener of this.listeners.get(type) ?? []) listener({ data });
+  }
+}
+
+class ReadyWorker extends FakeWorker {
+  postMessage(message) {
+    super.postMessage(message);
+    if (message?.type === "initialize") {
+      queueMicrotask(() => this.emit("message", { type: "ready" }));
+    }
+  }
 }
 
 const source = "export const moduleName = 'verified-module';";
 
 async function createFixture(overrides = {}) {
-  const integrity = await calculateModuleIntegrity(source, webcrypto.subtle);
+  const moduleSource = overrides.source ?? source;
+  const integrity = await calculateModuleIntegrity(moduleSource, webcrypto.subtle);
   const manifest = {
     id: "verified-module",
     name: "Verified Module",
@@ -46,12 +60,13 @@ async function createFixture(overrides = {}) {
     ...overrides.manifest
   };
   const manager = new ModuleManager();
-  const worker = new FakeWorker();
+  const worker = overrides.worker ?? new FakeWorker();
   const loader = new ModuleLoader({
     moduleManager: manager,
-    fetchModule: overrides.fetchModule ?? (async () => ({ manifest, source })),
+    fetchModule: overrides.fetchModule ?? (async () => ({ manifest, source: moduleSource })),
     workerFactory: overrides.workerFactory ?? (() => worker),
     bridgeFactory: () => ({ handleMessage: async () => ({ ok: true }) }),
+    pythonWorkerFactory: overrides.pythonWorkerFactory,
     trustedModules: overrides.trustedModules ?? [{
       id: "verified-module",
       version: "1.0.0",
@@ -148,14 +163,20 @@ test("rejects path traversal before registering the module", async () => {
   assert.equal(manager.get("verified-module"), null);
 });
 
-test("rejects Python modules until a Python runtime exists", async () => {
+test("loads a trusted Python module through the Pyodide Worker runtime", async () => {
+  const worker = new ReadyWorker();
   const { loader, manager } = await createFixture({
-    manifest: { runtime: "python", entry: "main.py" }
+    source: "print('hello from python')",
+    worker,
+    manifest: { runtime: "python", entry: "main.py" },
+    pythonWorkerFactory: () => worker
   });
-  await assert.rejects(() => loader.load("verified-module"), {
-    code: "MODULE_RUNTIME_UNSUPPORTED"
-  });
-  assert.equal(manager.get("verified-module"), null);
+  const loaded = await loader.load("verified-module");
+  assert.equal(loaded.manifest.runtime, "python");
+  assert.equal(loaded.runtime.state, "running");
+  assert.equal(manager.get("verified-module").state, "enabled");
+  await loader.unload("verified-module");
+  assert.equal(worker.terminated, true);
 });
 
 test("rejects API version mismatches", async () => {

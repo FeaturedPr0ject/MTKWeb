@@ -193,9 +193,10 @@ test("failed Stage 2 storage discovery leaves stage2Ready false and clears stale
   flash.bootTo = async () => true;
   flash.sendDeviceControl = async () => new Uint8Array([112, 114, 101, 108, 111, 97, 100, 101, 114]);
   flash.readStatus = async () => 0;
-  flash.getStorageInfo = async () => { throw new Error("mock storage failure"); };
+  flash.getStorageInfo = async () => ({ flashType: "emmc" });
+  flash.getPacketLength = async () => { throw new Error("mock packet length failure"); };
 
-  await assert.rejects(() => flash.bootStage2(), /mock storage failure/);
+  await assert.rejects(() => flash.bootStage2(), /mock packet length failure/);
   assert.equal(flash.stage2Ready, false);
   assert.equal(flash.storage, null);
   assert.deepEqual(flash.packetLength, { write: 0x10000, read: 0x100000 });

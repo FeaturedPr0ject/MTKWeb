@@ -20,6 +20,7 @@ export class MtkUsbTransport {
     this.closeSignal = new Promise(resolve => {
       this.resolveCloseSignal = resolve;
     });
+    this.releasePromise = Promise.resolve();
   }
 
   ensureOpen() {
@@ -61,16 +62,26 @@ export class MtkUsbTransport {
   }
 
   async #invalidate(reason) {
-    if (this.closed) return;
+    if (this.closed) {
+      await this.releasePromise;
+      return;
+    }
     this.closed = true;
     this.faultReason = reason;
     this.clearRxBuffer();
     this.resolveCloseSignal?.();
     if (this.device.opened && this.claimed) {
       try {
-        Promise.resolve(this.device.releaseInterface(this.interfaceNumber)).catch(() => {});
-      } catch {}
+        this.releasePromise = Promise.resolve(
+          this.device.releaseInterface(this.interfaceNumber)
+        ).catch(() => {});
+      } catch {
+        this.releasePromise = Promise.resolve();
+      }
+    } else {
+      this.releasePromise = Promise.resolve();
     }
+    await this.releasePromise;
     this.claimed = false;
   }
 

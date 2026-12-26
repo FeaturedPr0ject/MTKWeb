@@ -352,7 +352,7 @@ export class MtkPreloader {
     }
     this.initializationInFlight = true;
     try {
-      return await this.#initialize(options);
+      return await this.transport.runExclusive(() => this.#initialize(options));
     } catch (error) {
       this.initialized = false;
       this.initializing = false;

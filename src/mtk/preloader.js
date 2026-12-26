@@ -75,6 +75,24 @@ export class MtkPreloader {
     }
   }
 
+  assertTargetWriteAllowed(operation) {
+    this.assertWriteAllowed(operation);
+    if (!this.initialized || this.info?.security?.configurationKnown !== true) {
+      throw new Error(operation + " blocked: target security configuration is unknown.");
+    }
+    const security = this.info.security;
+    const reasons = [];
+    if (security.sbc) reasons.push("SBC");
+    if (security.sla) reasons.push("SLA");
+    if (security.daa && !security.daaAuthenticated) reasons.push("DAA authentication");
+    if (security.certificateRequired && !security.certificateAccepted) reasons.push("certificate");
+    if (security.memoryWriteAuth) reasons.push("memory-write authorization");
+    if (reasons.length) {
+      throw new Error(operation + " blocked by target security: " + reasons.join(", ") + ".");
+    }
+    return true;
+  }
+
   progress(message) {
     this.options.onProgress?.(message);
   }
@@ -170,7 +188,7 @@ export class MtkPreloader {
   }
 
   async writeRegisters(address, values, width = 32) {
-    this.assertWriteAllowed("Register writes");
+    this.assertTargetWriteAllowed("Register writes");
     const list = Array.isArray(values) ? values : [values];
     if (!list.length || list.length > 0x1000) throw new Error("Register write count is out of range.");
     const command = width === 16 ? CMD.WRITE16 : CMD.WRITE32;
@@ -204,7 +222,7 @@ export class MtkPreloader {
   }
 
   async disableWatchdogTimer(chip) {
-    this.assertWriteAllowed("Watchdog register writes");
+    this.assertTargetWriteAllowed("Watchdog register writes");
     if (!chip?.supported || chip.has64bit) return false;
     const hwCode = chip.hwCode;
     const watchdog = chip.watchdog;
@@ -278,7 +296,7 @@ export class MtkPreloader {
   }
 
   async initIotMode(chip, versions) {
-    this.assertWriteAllowed("IoT register initialization");
+    this.assertTargetWriteAllowed("IoT register initialization");
     if (chip.hwCode !== 0x6261) return;
     const RTC = 0xa0710000;
     const PMU = 0xa0700000;
@@ -354,14 +372,6 @@ export class MtkPreloader {
     }
 
     this.progress("Initializing chipset profile…");
-    if (!skipWatchdog && chip.supported && !chip.has64bit) {
-      try {
-        await this.disableWatchdogTimer(chip);
-      } catch (error) {
-        chip.watchdogInitError = error.message;
-      }
-    }
-
     this.progress("Reading target security configuration…");
     const targetConfig = await this.getTargetConfig();
     this.progress("Reading bootloader, BROM and Preloader capabilities…");
@@ -398,8 +408,6 @@ export class MtkPreloader {
       }
     }
 
-    if (chip.isIot && initializeIot) await this.initIotMode(chip, versions);
-
     this.info = {
       chip: {
         ...chip,
@@ -425,11 +433,27 @@ export class MtkPreloader {
         memoryWriteAuth: Boolean(targetConfig.memwrite),
         daaAuthenticated: false,
         certificateAccepted: false,
-        requiresAuth: Boolean(targetConfig.sla || targetConfig.daa || targetConfig.sbc)
+        requiresAuth: Boolean(targetConfig.sla || targetConfig.daa || targetConfig.sbc ||
+          targetConfig.cert || targetConfig.memread || targetConfig.memwrite)
       },
       initialized: true
     };
     this.initialized = true;
+
+    if (!skipWatchdog && chip.supported && !chip.has64bit) {
+      try {
+        await this.disableWatchdogTimer(chip);
+      } catch (error) {
+        chip.watchdogInitError = error.message;
+      }
+    }
+    if (chip.isIot && initializeIot) {
+      try {
+        await this.initIotMode(chip, versions);
+      } catch (error) {
+        chip.iotInitError = error.message;
+      }
+    }
 
     if (this.info.isBrom && this.info.security.daa && options.authData) {
       this.progress("Sending user-provided DA authorization data…");
@@ -447,7 +471,7 @@ export class MtkPreloader {
   }
 
   async resetToBrom(enabled = true, timeoutMs = 0) {
-    this.assertWriteAllowed("BROM reset register writes");
+    this.assertTargetWriteAllowed("BROM reset register writes");
     const chip = this.info?.chip;
     if (!chip?.misc_lock) throw new Error("This chipset has no known USBDL/MISC lock register definition.");
     const maxTimeout = 0x3fff;
@@ -542,24 +566,7 @@ export class MtkPreloader {
   }
 
   async sendDa(address, size, signatureLength, data) {
-    this.assertWriteAllowed("DA transfer");
-    if (!this.initialized) throw new Error("Preloader must be initialized before sending a DA.");
-    if (this.info.security.configurationKnown !== true) {
-      throw new Error("Target security configuration is unknown. DA transfer is blocked until protection status can be verified.");
-    }
-    if (this.info.security.sbc ||
-        this.info.security.sla ||
-        (this.info.security.daa && !this.info.security.daaAuthenticated) ||
-        (this.info.security.certificateRequired && !this.info.security.certificateAccepted) ||
-        this.info.security.memoryWriteAuth) {
-      const reasons = [];
-      if (this.info.security.sbc) reasons.push("SBC");
-      if (this.info.security.sla) reasons.push("SLA");
-      if (this.info.security.daa && !this.info.security.daaAuthenticated) reasons.push("DAA");
-      if (this.info.security.certificateRequired && !this.info.security.certificateAccepted) reasons.push("certificate");
-      if (this.info.security.memoryWriteAuth) reasons.push("memory-write authorization");
-      throw new Error("DA transfer blocked by target security: " + reasons.join(", ") + ".");
-    }
+    this.assertTargetWriteAllowed("DA transfer");
     if (!Number.isInteger(address) || address < 0 || address > 0xffffffff) throw new Error("Invalid DA load address.");
     if (!Number.isInteger(size) || size <= 0) throw new Error("Invalid DA image size.");
     const prepared = this.prepareDaData(data, signatureLength, size);
@@ -576,8 +583,7 @@ export class MtkPreloader {
   }
 
   async jumpDa(address) {
-    this.assertWriteAllowed("DA execution");
-    if (!this.initialized) throw new Error("Preloader must be initialized before jumping to a DA.");
+    this.assertTargetWriteAllowed("DA execution");
     await this.transport.echo(new Uint8Array([CMD.JUMP_DA]));
     await this.transport.write(u32be(address));
     const returnedAddress = await this.transport.readU32();

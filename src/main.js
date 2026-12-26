@@ -594,20 +594,12 @@ async function initializeReadOnly(device) {
     if (!managerView.hidden) renderManager(currentView);
     return true;
   } catch (error) {
-    handshakeState = "Initialization failed: " + error.message;
+    const status = describeSessionError(error);
+    handshakeState = status.label + ": " + error.message;
     addLog(handshakeState);
-    try {
-      if (protocol?.transport) await protocol.transport.close();
-    } catch {}
-    try {
-      await closeDevice(device);
-    } catch {}
-    if (activeDevice === device) activeDevice = null;
-    activeSession = null;
-    payloadLookup = null;
-    resetView();
-    handshakeState = "Initialization failed: " + error.message;
-    setState("Initialization failed", "error");
+    await teardownSession(error, device);
+    handshakeState = status.label + ": " + error.message;
+    setState(status.label, "error");
     return false;
   }
 }
@@ -698,6 +690,43 @@ function showManagerPreview() {
   renderManager("overview");
 }
 
+function describeSessionError(error) {
+  const message = String(error?.message || error || "Unknown error");
+  if (/timed out|timeout/i.test(message)) return { label: "USB timeout" };
+  if (/disconnected|device was disconnected|session is closed/i.test(message)) {
+    return { label: "USB disconnected" };
+  }
+  if (/security gate|authorization|SBC|SLA|DAA|certificate/i.test(message)) {
+    return { label: "Security gate" };
+  }
+  return { label: "Initialization failed" };
+}
+
+async function teardownSession(reason, device = activeDevice) {
+  const session = activeDevice === device ? activeSession : null;
+  if (session?.protocol?.transport) {
+    try {
+      await session.protocol.transport.close();
+    } catch (error) {
+      addLog("USB transport cleanup warning: " + error.message);
+    }
+  }
+  if (device?.opened) {
+    try {
+      await closeDevice(device);
+    } catch (error) {
+      addLog("USB device cleanup warning: " + error.message);
+    }
+  }
+  if (activeDevice === device) {
+    activeDevice = null;
+    activeSession = null;
+    payloadLookup = null;
+    resetView();
+  }
+  if (reason?.message) addLog("Session teardown: " + reason.message);
+}
+
 function resetView() {
   previewMode = false;
   sidebarDisconnect.hidden = false;
@@ -722,18 +751,9 @@ function resetView() {
 
 async function disconnect() {
   const device = activeDevice;
-  try {
-    if (activeSession?.protocol?.transport) {
-      try { await activeSession.protocol.transport.close(); } catch {}
-    }
-    if (device) await closeDevice(device);
-    addLog("USB device disconnected.");
-    showToast("Device disconnected.");
-  } catch (error) {
-    showToast("Disconnect warning: " + error.message);
-  } finally {
-    resetView();
-  }
+  await teardownSession(new Error("User requested USB disconnect."), device);
+  addLog("USB device disconnected.");
+  showToast("Device disconnected.");
 }
 
 if (isWebUsbSupported()) {
@@ -833,16 +853,12 @@ if (navigator.usb) {
     if (event.device !== activeDevice) return;
     const disconnectedDevice = activeDevice;
     addLog("Physical USB disconnect detected.");
-    if (activeSession?.protocol?.transport) {
-      activeSession.protocol.transport.close().catch(() => {});
-    }
-    if (disconnectedDevice?.opened) {
-      closeDevice(disconnectedDevice).catch(() => {});
-    }
-    resetView();
-    handshakeState = "USB device disconnected.";
-    setState("Device disconnected", "error");
-    showToast("USB device disconnected.");
+    teardownSession(new Error("USB device disconnected."), disconnectedDevice)
+      .finally(() => {
+        handshakeState = "USB device disconnected.";
+        setState("Device disconnected", "error");
+        showToast("USB device disconnected.");
+      });
   });
 }
 

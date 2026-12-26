@@ -66,7 +66,7 @@ function sanitizeValue(value, depth = 0, seen = new WeakSet()) {
     if (entries.length > MAX_CONTEXT_KEYS) {
       throw apiError("Core API result object has too many properties.", "MODULE_API_RESULT_INVALID");
     }
-    output = Object.create(null);
+    output = {};
     for (const [key, item] of entries) {
       if (key === "__proto__" || key === "constructor" || key === "prototype") {
         throw apiError("Core API result contains a forbidden property name.", "MODULE_API_RESULT_INVALID");

@@ -174,6 +174,7 @@ export class MtkXFlash {
     this.transport = transport;
     this.chip = options.chip || {};
     this.security = options.security || options.preloader?.info?.security || this.chip.security || null;
+    this.readOnly = options.readOnly !== false;
     this.onProgress = options.onProgress || (() => {});
     this.stage1Ready = false;
     this.stage2Ready = false;
@@ -187,6 +188,12 @@ export class MtkXFlash {
 
   progress(message) {
     this.onProgress(message);
+  }
+
+  assertWriteAllowed(operation) {
+    if (this.readOnly) {
+      throw new Error("Read-only XFlash session: " + operation + " is disabled.");
+    }
   }
 
   async sendFrame(data, type = DATA_TYPE_PROTOCOL_FLOW) {
@@ -308,13 +315,12 @@ export class MtkXFlash {
   }
 
   async uploadStage1(preloader, selection, options = {}) {
-    if (!this.security && preloader?.info?.security) {
-      this.security = preloader.info.security;
-    }
-    this.assertMemoryWriteAuthorized("DA Stage 1 upload");
     if (!preloader?.initialized || !preloader.info?.chip) {
       throw new Error("Preloader must be initialized before DA Stage 1.");
     }
+    this.security = preloader.info.security || null;
+    this.assertWriteAllowed("DA Stage 1 upload");
+    this.assertMemoryWriteAuthorized("DA Stage 1 upload");
     const effectiveDaMode = preloader.info.chip.effectiveDaMode || preloader.info.chip.damode;
     if (effectiveDaMode !== "XFLASH" && effectiveDaMode !== 5) {
       throw new Error("This Stage 1 implementation is for XFlash DA profiles only.");
@@ -372,6 +378,9 @@ export class MtkXFlash {
   }
 
   async sendEmi(emiData) {
+    this.assertWriteAllowed("EMI initialization");
+    if (!this.stage1Ready) throw new Error("XFlash Stage 1 must be ready before EMI initialization.");
+    this.assertMemoryWriteAuthorized("EMI initialization");
     const emi = asBytes(emiData);
     if (!emi.byteLength) throw new Error("EMI data is empty.");
     await this.sendValue(XFLASH_COMMANDS.INIT_EXT_RAM);
@@ -383,6 +392,7 @@ export class MtkXFlash {
   }
 
   async bootTo(address, data, options = {}) {
+    this.assertWriteAllowed("DA boot execution");
     this.assertMemoryWriteAuthorized("DA boot execution");
     const bytes = asBytes(data);
     await this.sendValue(XFLASH_COMMANDS.BOOT_TO);
@@ -401,6 +411,10 @@ export class MtkXFlash {
   }
 
   async bootStage2(options = {}) {
+    this.assertWriteAllowed("DA Stage 2 execution");
+    this.stage2Ready = false;
+    this.storage = null;
+    this.packetLength = { write: 0x10000, read: 0x100000 };
     this.assertMemoryWriteAuthorized("DA Stage 2 execution");
     if (!this.stage1Ready || !this.stage2Data) throw new Error("Upload DA Stage 1 before Stage 2.");
     await this.sendDeviceControl(XFLASH_COMMANDS.SET_RESET_KEY, u32le(0x68));
@@ -439,10 +453,10 @@ export class MtkXFlash {
 
     this.progress("Booting XFlash DA Stage 2…");
     await this.bootTo(this.stage2Address, this.stage2Data);
-    this.stage2Ready = true;
     this.progress("DA Stage 2 booted. Querying storage devices…");
     this.storage = await this.getStorageInfo();
     this.packetLength = await this.getPacketLength();
+    this.stage2Ready = true;
     if (["emmc", "ufs"].includes(this.storage.flashType)) {
       try {
         const blockSize = this.storage.flashType === "ufs"
@@ -689,9 +703,6 @@ export class MtkXFlash {
       throw new Error("Read range exceeds the selected storage area.");
     }
     if (length > 0x8000000) throw new Error("Single read is limited to 128 MiB in this browser build.");
-    if (this.chip.security?.configurationKnown !== true) {
-      throw new Error("Target security configuration is unknown. Read is blocked until device security requirements are verified.");
-    }
     await this.beginRead(address, length, resolved.storage, resolved.partType);
     const chunks = [];
     let remaining = length;
@@ -720,6 +731,7 @@ export class MtkXFlash {
   }
 
   async writeFlash(options = {}) {
+    this.assertWriteAllowed("flash writes");
     this.requireStage2();
     if (options.confirmed !== true) throw new Error("Flash writes require explicit confirmation.");
     this.assertMemoryWriteAuthorized("Flash operation");
@@ -776,6 +788,7 @@ export class MtkXFlash {
   }
 
   async eraseFlash(options = {}) {
+    this.assertWriteAllowed("flash erasure");
     this.requireStage2();
     if (options.confirmed !== true) throw new Error("Flash erasure requires explicit confirmation.");
     this.assertMemoryWriteAuthorized("Flash operation");

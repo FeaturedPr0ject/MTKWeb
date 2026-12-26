@@ -24,7 +24,8 @@ export class MtkUsbTransport {
 
   ensureOpen() {
     if (this.closed || !this.device.opened) {
-      throw new Error(this.faultReason || "MediaTek USB session is closed. Reconnect the device.");
+      const detail = this.faultReason ? " Previous failure: " + this.faultReason : "";
+      throw new Error("MediaTek USB session is closed. Reconnect the device." + detail);
     }
   }
 

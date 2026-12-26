@@ -6,6 +6,7 @@ function createTransport() {
   const calls = [];
   return {
     calls,
+    async runExclusive(operation) { return operation(); },
     async write(data) { calls.push(["write", data]); },
     async echo(data) { calls.push(["echo", data]); },
     async readExact(length) { calls.push(["readExact", length]); return new Uint8Array(length); },

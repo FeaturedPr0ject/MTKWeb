@@ -934,7 +934,7 @@ export class MtkXFlash {
 
 function isTransportFailure(error) {
   const message = error instanceof Error ? error.message : String(error);
-  return /\\bUSB\\b|WebUSB|Bulk (?:IN|OUT)|device disconnected|session (?:is )?closed|session invalidated|timed?\\s*out|transfer (?:in|out) failed/i.test(message);
+  return /\bUSB\b|WebUSB|Bulk (?:IN|OUT)|device disconnected|session (?:is )?closed|session invalidated|timed?\s*out|transfer (?:in|out) failed/i.test(message);
 }
 
 function resolveStorageRange(storage, partType, capacity, requestedLength, label) {

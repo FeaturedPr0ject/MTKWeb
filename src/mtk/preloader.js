@@ -481,7 +481,7 @@ export class MtkPreloader {
     this.assertWriteAllowed("Binary uploads");
     const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
     let offset = 0;
-    const chunkSize = Math.max(1, this.transport.maxPacketSize);
+    const chunkSize = Math.max(1, this.transport.maxOutPacketSize ?? this.transport.maxPacketSize);
     while (offset < bytes.length) {
       const end = Math.min(offset + chunkSize, bytes.length);
       await this.transport.write(bytes.subarray(offset, end));

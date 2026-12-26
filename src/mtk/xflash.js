@@ -327,7 +327,12 @@ export class MtkXFlash {
     await this.sendParameters(u32le(0));
   }
 
-  async uploadStage1(preloader, selection, options = {}) {
+  async uploadStage1(preloader, selection, options = {}, transactionHeld = false) {
+    if (!transactionHeld) {
+      return this.transport.runExclusive(() =>
+        this.uploadStage1(preloader, selection, options, true)
+      );
+    }
     if (this.stage1InFlight) throw new Error("DA Stage 1 upload is already in progress.");
     this.stage1InFlight = true;
     this.resetStageState();
@@ -430,7 +435,10 @@ export class MtkXFlash {
     return true;
   }
 
-  async bootStage2(options = {}) {
+  async bootStage2(options = {}, transactionHeld = false) {
+    if (!transactionHeld) {
+      return this.transport.runExclusive(() => this.bootStage2(options, true));
+    }
     if (this.stage2InFlight) throw new Error("DA Stage 2 initialization is already in progress.");
     this.stage2InFlight = true;
     this.stage2Ready = false;
@@ -489,7 +497,7 @@ export class MtkXFlash {
             ? (this.storage.ufs.blockSize || 512)
             : (this.storage.emmc.blockSize || 512);
           this.storage.gpt = await readGpt(
-            range => this.readFlash(range),
+            range => this.readFlash(range, true),
             { blockSize, partition: "user" }
           );
           this.progress("GPT loaded: " + this.storage.gpt.partitions.length + " partitions.");
@@ -725,7 +733,10 @@ export class MtkXFlash {
     await this.expectStatus(0, "READ_DATA parameters");
   }
 
-  async readFlash(options = {}) {
+  async readFlash(options = {}, transactionHeld = false) {
+    if (!transactionHeld) {
+      return this.transport.runExclusive(() => this.readFlash(options, true));
+    }
     this.requireStage2();
     this.assertMemoryReadAuthorized("Flash read");
     const partition = options.partition || "user";

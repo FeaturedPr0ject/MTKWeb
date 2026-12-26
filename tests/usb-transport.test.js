@@ -148,3 +148,36 @@ test("closing during a pending read invalidates the session and rejects the read
   assert.equal(transport.claimed, false);
   assert.equal(transport.rxBuffer.byteLength, 0);
 });
+
+test("a stalled Bulk OUT transfer times out and invalidates the session", async () => {
+  const device = makeDevice();
+  device.transferOut = () => new Promise(() => {});
+  const transport = new MtkUsbTransport(device, makePair(), { transferTimeoutMs: 15 });
+
+  await assert.rejects(() => transport.write(new Uint8Array([1])), /timed out.*session invalidated/i);
+  assert.equal(transport.closed, true);
+  assert.equal(transport.claimed, false);
+  await assert.rejects(() => transport.write(new Uint8Array([2])), /session is closed/i);
+});
+
+test("runExclusive keeps a complete protocol transaction ahead of the next transaction", async () => {
+  const transport = new MtkUsbTransport(makeDevice(), makePair());
+  const order = [];
+  let releaseFirst;
+  const gate = new Promise(resolve => { releaseFirst = resolve; });
+
+  const first = transport.runExclusive(async () => {
+    order.push("first-start");
+    await gate;
+    order.push("first-end");
+  });
+  const second = transport.runExclusive(async () => {
+    order.push("second");
+  });
+
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(order, ["first-start"]);
+  releaseFirst();
+  await Promise.all([first, second]);
+  assert.deepEqual(order, ["first-start", "first-end", "second"]);
+});

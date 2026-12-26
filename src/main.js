@@ -189,7 +189,9 @@ function connectionFlowMarkup() {
         targetConfig.sbc && "SBC",
         targetConfig.sla && "SLA",
         targetConfig.daa && "DAA",
-        targetConfig.cert && "root certificate"
+        targetConfig.cert && "root certificate",
+        targetConfig.memread && "memory-read authorization",
+        targetConfig.memwrite && "memory-write authorization"
       ].filter(Boolean)
     : [];
   const authorizationRequired = requiredFlags.length > 0;
@@ -549,7 +551,9 @@ async function initializeReadOnly(device) {
           targetConfig.sbc && "SBC",
           targetConfig.sla && "SLA",
           targetConfig.daa && "DAA",
-          targetConfig.cert && "root certificate"
+          targetConfig.cert && "root certificate",
+          targetConfig.memread && "memory-read authorization",
+          targetConfig.memwrite && "memory-write authorization"
         ].filter(Boolean)
       : [];
     handshakeState = targetConfig.available

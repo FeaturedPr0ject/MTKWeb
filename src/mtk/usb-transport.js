@@ -214,31 +214,21 @@ export class MtkUsbTransport {
 
   async echo(data) {
     const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
-    await this.runExclusive(async () => {
-      await this.write(bytes);
-      const echoed = await this.readExact(bytes.byteLength);
-      for (let index = 0; index < bytes.length; index++) {
-        if (echoed[index] !== bytes[index]) {
-          const reason = "MTK echo mismatch at byte " + index + ".";
-          await this.#invalidate(reason);
-          throw new Error(reason);
-        }
+    await this.write(bytes);
+    const echoed = await this.readExact(bytes.byteLength);
+    for (let index = 0; index < bytes.length; index++) {
+      if (echoed[index] !== bytes[index]) {
+        const reason = "MTK echo mismatch at byte " + index + ".";
+        await this.#invalidate(reason);
+        throw new Error(reason);
       }
-    });
+    }
     return true;
   }
 
   async command(command, responseLength = 0) {
-    return this.runExclusive(async () => {
-      await this.write(new Uint8Array([command]));
-      const echoed = await this.readExact(1);
-      if (echoed[0] !== command) {
-        const reason = "MTK command echo mismatch.";
-        await this.#invalidate(reason);
-        throw new Error(reason);
-      }
-      return this.readExact(responseLength);
-    });
+    await this.echo(new Uint8Array([command]));
+    return this.readExact(responseLength);
   }
 
   async readU16() {

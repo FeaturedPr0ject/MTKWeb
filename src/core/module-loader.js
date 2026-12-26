@@ -1,5 +1,6 @@
 import { validateModuleManifest } from "./module-manifest.js";
 import { JavaScriptModuleRuntime } from "./module-runtime.js";
+import { PythonModuleRuntime } from "./python-module-runtime.js";
 
 const MODULE_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{1,63}$/;
 const INTEGRITY_PATTERN = /^sha256:[a-f0-9]{64}$/;
@@ -59,6 +60,8 @@ export class ModuleLoader {
   #manager;
   #fetchModule;
   #workerFactory;
+  #pythonWorkerFactory;
+  #pyodideIndexURL;
   #bridgeFactory;
   #subtle;
   #pins;
@@ -71,6 +74,8 @@ export class ModuleLoader {
     moduleManager,
     fetchModule,
     workerFactory,
+    pythonWorkerFactory = options => new Worker(new URL("./python-module-worker.js", import.meta.url)),
+    pyodideIndexURL = "https://cdn.jsdelivr.net/pyodide/v0.27.7/full/",
     bridgeFactory,
     trustedModules,
     subtle = globalThis.crypto?.subtle,
@@ -89,7 +94,13 @@ export class ModuleLoader {
       throw new TypeError("A trusted module source provider is required.");
     }
     if (typeof workerFactory !== "function") {
-      throw new TypeError("A Worker factory is required.");
+      throw new TypeError("A JavaScript Worker factory is required.");
+    }
+    if (typeof pythonWorkerFactory !== "function") {
+      throw new TypeError("A Python Worker factory is required.");
+    }
+    if (typeof pyodideIndexURL !== "string" || !/^https:\/\//.test(pyodideIndexURL)) {
+      throw new TypeError("Pyodide index URL must use HTTPS.");
     }
     if (typeof bridgeFactory !== "function") {
       throw new TypeError("A Core API bridge factory is required.");
@@ -108,6 +119,8 @@ export class ModuleLoader {
     this.#manager = moduleManager;
     this.#fetchModule = fetchModule;
     this.#workerFactory = workerFactory;
+    this.#pythonWorkerFactory = pythonWorkerFactory;
+    this.#pyodideIndexURL = pyodideIndexURL;
     this.#bridgeFactory = bridgeFactory;
     this.#subtle = subtle;
     this.#pins = normalizeTrustedModules(trustedModules);
@@ -150,9 +163,6 @@ export class ModuleLoader {
       if (manifest.id !== moduleId) {
         throw loaderError("Module id does not match the requested id.", "MODULE_ID_MISMATCH");
       }
-      if (manifest.runtime !== "javascript") {
-        throw loaderError("Only the JavaScript runtime is currently supported by ModuleLoader.", "MODULE_RUNTIME_UNSUPPORTED");
-      }
       if (manifest.apiVersion !== this.#apiVersion) {
         throw loaderError("Module API version is not supported.", "MODULE_API_VERSION_UNSUPPORTED");
       }
@@ -184,17 +194,32 @@ export class ModuleLoader {
         throw loaderError("Core API bridge factory returned an invalid bridge.", "MODULE_BRIDGE_INVALID");
       }
 
-      runtime = new JavaScriptModuleRuntime({
-        moduleManager: this.#manager,
-        moduleId,
-        bridge,
-        workerFactory: currentManifest => this.#workerFactory(Object.freeze({
-          manifest: currentManifest,
-          source: packageData.source
-        }))
-      });
-
-      await runtime.start();
+      if (manifest.runtime === "javascript") {
+        runtime = new JavaScriptModuleRuntime({
+          moduleManager: this.#manager,
+          moduleId,
+          bridge,
+          workerFactory: currentManifest => this.#workerFactory(Object.freeze({
+            manifest: currentManifest,
+            source: packageData.source
+          }))
+        });
+        await runtime.start();
+      } else if (manifest.runtime === "python") {
+        runtime = new PythonModuleRuntime({
+          moduleManager: this.#manager,
+          moduleId,
+          bridge,
+          pyodideIndexURL: this.#pyodideIndexURL,
+          workerFactory: options => this.#pythonWorkerFactory(Object.freeze({
+            ...options,
+            manifest
+          }))
+        });
+        await runtime.start(packageData.source);
+      } else {
+        throw loaderError("Unsupported module runtime.", "MODULE_RUNTIME_UNSUPPORTED");
+      }
       const loaded = Object.freeze({ manifest, runtime });
       this.#loaded.set(moduleId, loaded);
       return loaded;

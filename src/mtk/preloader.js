@@ -93,6 +93,19 @@ export class MtkPreloader {
     return true;
   }
 
+  assertAuthorizationUploadAllowed(kind) {
+    this.assertWriteAllowed(kind + " authorization upload");
+    const security = this.info?.security;
+    if (!this.initialized || security?.configurationKnown !== true) {
+      throw new Error(kind + " authorization upload blocked: target security configuration is unknown.");
+    }
+    const required = kind === "DAA" ? security.daa : security.certificateRequired;
+    if (!required) {
+      throw new Error(kind + " authorization upload blocked: the target did not report this requirement.");
+    }
+    return true;
+  }
+
   progress(message) {
     this.options.onProgress?.(message);
   }
@@ -501,8 +514,12 @@ export class MtkPreloader {
     return { data: combined, checksum: checksum16Xor(combined) };
   }
 
-  async uploadData(data, expectedChecksum) {
-    this.assertWriteAllowed("Binary uploads");
+  async uploadData(data, expectedChecksum, authorizationExchange = false) {
+    if (authorizationExchange) {
+      this.assertWriteAllowed("Authorization material upload");
+    } else {
+      this.assertTargetWriteAllowed("Binary uploads");
+    }
     const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
     let offset = 0;
     const chunkSize = Math.max(1, this.transport.maxOutPacketSize ?? this.transport.maxPacketSize);
@@ -541,7 +558,7 @@ export class MtkPreloader {
   }
 
   async sendAuth(authData) {
-    this.assertWriteAllowed("AUTH upload");
+    this.assertAuthorizationUploadAllowed("DAA");
     const prepared = this.prepareUploadBuffer(authData);
     await this.transport.echo(new Uint8Array([0xe2]));
     await this.transport.write(u32be(prepared.data.byteLength));
@@ -552,17 +569,17 @@ export class MtkPreloader {
     }
     const status = await this.transport.readU16();
     if (status > 0xff) throw new Error("SEND_AUTH rejected with status 0x" + status.toString(16));
-    return this.uploadData(prepared.data, prepared.checksum);
+    return this.uploadData(prepared.data, prepared.checksum, true);
   }
 
   async sendRootCert(certData) {
-    this.assertWriteAllowed("CERT upload");
+    this.assertAuthorizationUploadAllowed("CERT");
     const prepared = this.prepareUploadBuffer(certData);
     await this.transport.echo(new Uint8Array([0xe0]));
     await this.transport.echo(u32be(prepared.data.byteLength));
     const status = await this.transport.readU16();
     if (status > 0xff) throw new Error("SEND_CERT rejected with status 0x" + status.toString(16));
-    return this.uploadData(prepared.data, prepared.checksum);
+    return this.uploadData(prepared.data, prepared.checksum, true);
   }
 
   async sendDa(address, size, signatureLength, data) {

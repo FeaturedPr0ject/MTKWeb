@@ -193,7 +193,8 @@ export function parseDaLoader(input, filename = "DA loader", totalSize) {
   }
 
   const oldMarkerOffset = FIRST_ENTRY_OFFSET + LEGACY_ENTRY_SIZE;
-  const oldLdr = oldMarkerOffset + 2 <= bytes.byteLength &&
+  const oldLdr = count > 1 &&
+    oldMarkerOffset + 2 <= bytes.byteLength &&
     bytes[oldMarkerOffset] === 0xda &&
     bytes[oldMarkerOffset + 1] === 0xda;
   const stride = oldLdr ? LEGACY_ENTRY_SIZE : MODERN_ENTRY_SIZE;
